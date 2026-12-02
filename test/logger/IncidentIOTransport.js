@@ -1,5 +1,6 @@
 const { assert } = require("chai");
 const sinon = require("sinon");
+const winston = require("winston");
 const {
   IncidentIOTransport,
   createConfig,
@@ -10,7 +11,16 @@ const { createTransports } = require("../../dist/logger/Transports");
 const { PagerDutyV2Transport } = require("../../dist/logger/PagerDutyV2Transport");
 const destination = { url: "https://api.incident.io/v2/alert_events/http/fixture", token: "fixture", urgency: "high" };
 const info = { level: "error", at: "Bot", message: "failed", "bot-identifier": "prod-relayer" };
-const send = (transport, event) => new Promise((resolve) => transport.log(event, resolve));
+const send = async (transport, event) => {
+  let error;
+  const onError = (e) => {
+    error = e;
+  };
+  transport.on("error", onError);
+  await transport.log(event, () => {});
+  transport.removeListener("error", onError);
+  return error;
+};
 const sent = (call) => JSON.parse(call.args[1].body);
 const accept = async (_url, init) =>
   new Response(JSON.stringify({ status: "accepted", deduplication_key: JSON.parse(init.body).deduplication_key }), {
@@ -126,5 +136,134 @@ describe("incident.io support-hours parity", function () {
     ]) {
       assert.equal(pagingUrgency(config, "error", new Date(at)), expected, at);
     }
+  });
+});
+
+describe("IncidentIOTransport suppression integration", () => {
+  const suppression = {
+    projectId: "offline-fixture",
+    databaseId: "logger-suppression",
+    service: "acx",
+    policyVersion: 1,
+  };
+  afterEach(() => sinon.restore());
+  it("withholds a suppressed event and leaves its PD data unchanged", async () => {
+    const post = sinon.stub(globalThis, "fetch");
+    const event = { ...info, error: "TypeError: fetch failed" },
+      before = { ...event };
+    const store = { record: sinon.stub().resolves({ action: "suppress", rule: "1", count: 1 }) };
+    const transport = new IncidentIOTransport(
+      {},
+      createConfig({ destination: { ...destination, suppression } }),
+      store,
+    );
+    assert.isUndefined(await send(transport, event));
+    assert.isFalse(post.called);
+    assert.deepEqual(event, before);
+    assert.isTrue(transport.isFlushed);
+  });
+  it("counts once per occurrence, independently of repeated incident keys and HTTP retries", async () => {
+    const post = sinon.stub(globalThis, "fetch");
+    post.onFirstCall().rejects(new Error("network error"));
+    post.callsFake(accept);
+    const store = { record: sinon.stub().resolves({ action: "pass", rule: "1", count: 2 }) };
+    const transport = new IncidentIOTransport(
+      {},
+      createConfig({ destination: { ...destination, suppression } }),
+      store,
+    );
+    const event = { ...info, error: "TypeError: fetch failed", incidentDeduplicationKey: "shared-incident" };
+    assert.isUndefined(await send(transport, event));
+    assert.isUndefined(await send(transport, event));
+    assert.equal(post.callCount, 3);
+    assert.equal(store.record.callCount, 2);
+    assert.notEqual(store.record.firstCall.args[2], store.record.secondCall.args[2]);
+    assert.equal(sent(post.firstCall).deduplication_key, sent(post.thirdCall).deduplication_key);
+    assert.deepEqual(sent(post.thirdCall).metadata.paging_suppression, {
+      policyVersion: 1,
+      service: "acx",
+      action: "pass",
+      rule: "1",
+      count: 2,
+    });
+  });
+  it("does not apply ACX suppression to an explicitly mapped destination without that policy", async () => {
+    const post = sinon.stub(globalThis, "fetch").callsFake(accept);
+    const store = { record: sinon.stub() };
+    const transport = new IncidentIOTransport(
+      {},
+      createConfig({ destination: { ...destination, suppression }, customServices: { other: destination } }),
+      store,
+    );
+    await send(transport, { ...info, error: "TypeError: fetch failed", notificationPath: "other" });
+    assert.isFalse(store.record.called);
+    assert.equal(post.callCount, 1);
+  });
+  it("reports suppression failure without sending an unsuppressed page", async () => {
+    const post = sinon.stub(globalThis, "fetch");
+    const store = { record: sinon.stub().rejects(new Error("suppression unavailable")) };
+    const transport = new IncidentIOTransport(
+      {},
+      createConfig({ destination: { ...destination, suppression } }),
+      store,
+    );
+    const error = await send(transport, { ...info, error: "ECONNRESET" });
+    assert.include(error.originalError.message, "suppression unavailable");
+    assert.isFalse(post.called);
+    assert.isTrue(transport.isFlushed);
+  });
+  it("rejects unknown policy/service configuration", () => {
+    for (const change of [{ service: "otb" }, { policyVersion: 2 }, { projectId: "" }, { databaseId: "" }]) {
+      assert.throws(() =>
+        createConfig({ destination: { ...destination, suppression: { ...suppression, ...change } } }),
+      );
+    }
+  });
+});
+
+describe("suppression failure isolation", () => {
+  afterEach(() => sinon.restore());
+  it("keeps PagerDuty configured when suppression configuration is invalid", () => {
+    const log = sinon.stub(console, "error");
+    const transports = createTransports({
+      createConsoleTransport: false,
+      pagerDutyV2Config: { integrationKey: "fixture" },
+      incidentIOConfig: { destination: { ...destination, suppression: { service: "bad", token: "secret-marker" } } },
+    });
+    assert.equal(transports.filter((t) => t instanceof PagerDutyV2Transport).length, 1);
+    assert.equal(transports.filter((t) => t instanceof IncidentIOTransport).length, 0);
+    assert.notInclude(JSON.stringify(log.args), "secret-marker");
+  });
+  it("drains later Winston messages after the first suppression lookup fails", async () => {
+    const post = sinon.stub(globalThis, "fetch").callsFake(accept);
+    const store = { record: sinon.stub() };
+    store.record.onFirstCall().rejects(new Error("suppression unavailable"));
+    store.record.resolves({ action: "pass", rule: "1", count: 2 });
+    const transport = new IncidentIOTransport(
+      {},
+      createConfig({
+        destination: {
+          ...destination,
+          suppression: {
+            projectId: "offline-fixture",
+            databaseId: "logger-suppression",
+            service: "acx",
+            policyVersion: 1,
+          },
+        },
+      }),
+      store,
+    );
+    const logger = winston.createLogger({ transports: [transport] });
+    const errors = [];
+    logger.on("error", (e) => errors.push(e));
+    logger.error({ ...info, error: "TypeError: fetch failed" });
+    logger.error({ ...info, error: "TypeError: fetch failed" });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.lengthOf(errors, 1);
+    assert.equal(store.record.callCount, 2);
+    assert.equal(post.callCount, 1);
+    assert.isTrue(transport.isFlushed);
+    logger.close();
   });
 });
