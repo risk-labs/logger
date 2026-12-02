@@ -99,9 +99,15 @@ export function createTransports(transportsConfig: TransportsConfig = {}): Trans
     }
 
     if (transportsConfig.incidentIOConfig || process.env.INCIDENT_IO_CONFIG) {
-      const { disabled = false, ...config } =
-        transportsConfig.incidentIOConfig ?? JSON.parse(process.env.INCIDENT_IO_CONFIG || "null");
-      if (!disabled) transports.push(new IncidentIOTransport({ level: "error" }, incidentIOCreateConfig(config)));
+      try {
+        const { disabled = false, ...config } =
+          transportsConfig.incidentIOConfig ?? JSON.parse(process.env.INCIDENT_IO_CONFIG || "null");
+        if (!disabled) transports.push(new IncidentIOTransport({ level: "error" }, incidentIOCreateConfig(config)));
+      } catch {
+        // A malformed/unsupported suppression config must not disable PagerDuty
+        // or print the incident.io token through a schema validation error.
+        console.error("Invalid INCIDENT_IO_CONFIG; incident.io transport disabled");
+      }
     }
 
     if (transportsConfig.pagerDutyV2Config || process.env.PAGER_DUTY_V2_CONFIG) {
