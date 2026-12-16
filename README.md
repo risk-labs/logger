@@ -7,7 +7,7 @@
 ## Installing the package
 
 ```bash
-yarn add @risk-labs/logger
+pnpm add @risk-labs/logger
 ```
 
 ## Importing the package
