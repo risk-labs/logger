@@ -296,7 +296,9 @@ function processMessageBlocks(blocks: Block[]): Block[][] {
 
   const processedBlocks: Block[][] = [[]];
   for (const block of splitBlocks) {
-    if (JSON.stringify([...processedBlocks[messageIndex], block]).length > SLACK_MAX_CHAR_LIMIT) {
+    // A redacted block can still exceed the limit as JSON (escapes), so never leave the current message empty.
+    const current = processedBlocks[messageIndex];
+    if (current.length > 0 && JSON.stringify([...current, block]).length > SLACK_MAX_CHAR_LIMIT) {
       // If the set blocks is larger than 3000 then we must increment the message index, to enable sending the set
       // of messages over multiple calls to the slack API. The amounts to splitting up one Winston log into multiple
       // slack messages with no single slack message exceeding the 3000 char limit.
