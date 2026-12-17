@@ -30,7 +30,7 @@ describe("postJson", function () {
   });
 
   it("Resolves on any 2xx", async function () {
-    // Slack answers 200 with a body of "ok", Discord answers 204 with no body at all.
+    // Slack answers 200 with a body of "ok", other webhooks may answer 204 with no body at all.
     for (const status of [200, 204]) {
       fetchStub.resolves(new Response(status === 204 ? null : "ok", { status }));
       await postJson(URL, {}, TIMEOUT_MS);
