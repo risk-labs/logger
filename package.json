@@ -39,7 +39,6 @@
     "url": "git+https://github.com/risk-labs/logger.git"
   },
   "files": [
-    "/src/**/*.js",
     "/dist/**/*"
   ],
   "scripts": {
