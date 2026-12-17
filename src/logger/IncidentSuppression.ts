@@ -168,7 +168,7 @@ export function advanceCounter(
   };
 }
 
-// Loaded on first use, so that consumers without a suppression policy do not load the Firestore client.
+// Loaded when a counter rule first matches, so processes that never record a counter do not load the Firestore client.
 function loadFirestore(): typeof FirestoreSdk {
   return require("@google-cloud/firestore");
 }
