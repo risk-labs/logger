@@ -7,7 +7,7 @@ const {
   pagingUrgency,
   retryDelay,
 } = require("../../dist/logger/IncidentIOTransport");
-const { createTransports } = require("../../dist/logger/Transports");
+const { defaultTransports } = require("../../dist/logger/Transports");
 const { PagerDutyV2Transport } = require("../../dist/logger/PagerDutyV2Transport");
 const destination = { url: "https://api.incident.io/v2/alert_events/http/fixture", token: "fixture", urgency: "high" };
 const info = { level: "error", at: "Bot", message: "failed", "bot-identifier": "prod-relayer" };
@@ -30,13 +30,14 @@ const accept = async (_url, init) =>
 describe("IncidentIOTransport", function () {
   afterEach(() => sinon.restore());
   it("adds an independent transport without removing PagerDuty", function () {
-    // createTransports suppresses external transports only when argv contains
+    // The factories suppress external transports only when argv contains
     // a bare 'test'; mocha receives paths, matching the repository test command.
-    const transports = createTransports({
-      createConsoleTransport: false,
-      pagerDutyV2Config: { integrationKey: "fixture" },
-      incidentIOConfig: { destination },
-    });
+    const transports = defaultTransports.flatMap((create) =>
+      create({
+        PAGER_DUTY_V2_CONFIG: JSON.stringify({ integrationKey: "fixture" }),
+        INCIDENT_IO_CONFIG: JSON.stringify({ destination }),
+      }),
+    );
     assert.equal(transports.filter((x) => x instanceof PagerDutyV2Transport).length, 1);
     assert.equal(transports.filter((x) => x instanceof IncidentIOTransport).length, 1);
   });
@@ -225,11 +226,14 @@ describe("suppression failure isolation", () => {
   afterEach(() => sinon.restore());
   it("keeps PagerDuty configured when suppression configuration is invalid", () => {
     const log = sinon.stub(console, "error");
-    const transports = createTransports({
-      createConsoleTransport: false,
-      pagerDutyV2Config: { integrationKey: "fixture" },
-      incidentIOConfig: { destination: { ...destination, suppression: { service: "bad", token: "secret-marker" } } },
-    });
+    const transports = defaultTransports.flatMap((create) =>
+      create({
+        PAGER_DUTY_V2_CONFIG: JSON.stringify({ integrationKey: "fixture" }),
+        INCIDENT_IO_CONFIG: JSON.stringify({
+          destination: { ...destination, suppression: { service: "bad", token: "secret-marker" } },
+        }),
+      }),
+    );
     assert.equal(transports.filter((t) => t instanceof PagerDutyV2Transport).length, 1);
     assert.equal(transports.filter((t) => t instanceof IncidentIOTransport).length, 0);
     assert.notInclude(JSON.stringify(log.args), "secret-marker");

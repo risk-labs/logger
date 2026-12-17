@@ -1,27 +1,13 @@
-// This module generates transport objects for the winston logger to push messages to. Primarily this module separates
-// the logic for reading in state environment variables from the logger itself. All Winston transport objects and their
-// associated formatting are created within this module.
+// This module generates transport objects for the winston logger to push messages to. Each factory reads its own
+// environment variable and returns the transports it configures, so consumers can compose the set they need and inject
+// their own factories alongside the defaults.
 
 // Transport objects
 import { createConsoleTransport } from "./ConsoleTransport";
 import { createJsonTransport } from "./JsonTransport";
 import { createSlackTransport } from "./SlackTransport";
-import {
-  Config as DiscordTicketConfig,
-  createConfig as discordTicketCreateConfig,
-  DiscordTicketTransport,
-} from "./DiscordTicketTransport";
-import {
-  PagerDutyV2Transport,
-  Config as PagerDutyV2Config,
-  createConfig as pagerDutyV2CreateConfig,
-} from "./PagerDutyV2Transport";
-import {
-  IncidentIOTransport,
-  Config as IncidentIOConfig,
-  createConfig as incidentIOCreateConfig,
-} from "./IncidentIOTransport";
-import { DiscordTransport } from "./DiscordTransport";
+import { PagerDutyV2Transport, createConfig as pagerDutyV2CreateConfig } from "./PagerDutyV2Transport";
+import { IncidentIOTransport, createConfig as incidentIOCreateConfig } from "./IncidentIOTransport";
 import type Transport from "winston-transport";
 import dotenv from "dotenv";
 import minimist from "minimist";
@@ -30,95 +16,66 @@ import minimist from "minimist";
 dotenv.config({ quiet: true });
 const argv = minimist(process.argv.slice(), {});
 
-type SlackConfig = Parameters<typeof createSlackTransport>[0];
-type DiscordConfig = ConstructorParameters<typeof DiscordTransport>[1];
+export type TransportFactory = (env: NodeJS.ProcessEnv) => Transport[];
 
-interface TransportsConfig {
-  environment?: string;
-  createConsoleTransport?: boolean;
-  slackConfig?: SlackConfig;
-  discordConfig?: DiscordConfig;
-  discordTicketConfig?: DiscordTicketConfig;
-  pagerDutyV2Config?: PagerDutyV2Config;
-  incidentIOConfig?: IncidentIOConfig;
+// If there is "test" in the arguments then skip transports that notify external services.
+const isTest = (): boolean => argv._.indexOf("test") != -1;
+
+// Loaded lazily so consumers logging only to the console do not pay for the GCP client.
+function createGcpTransport(options?: { redirectToStdout: boolean }): Transport {
+  const { LoggingWinston } = require("@google-cloud/logging-winston");
+  return new LoggingWinston(options);
 }
 
-export function createTransports(transportsConfig: TransportsConfig = {}): Transport[] {
-  // Transports array to store all winston transports.
-  const transports: Transport[] = [];
-
-  // If the logger is running in serverless mode then add the GCP winston transport and console transport.
-  if ((transportsConfig.environment ?? process.env.ENVIRONMENT) == "serverless") {
-    const { LoggingWinston } = require("@google-cloud/logging-winston");
-    transports.push(new LoggingWinston());
-    transports.push(createJsonTransport());
+export const platformTransports: TransportFactory = (env) => {
+  switch (env.ENVIRONMENT) {
+    // In serverless mode add the GCP winston transport and a JSON console transport.
+    case "serverless":
+      return [createGcpTransport(), createJsonTransport()];
+    case "production":
+      return [createGcpTransport()];
+    // Emit GCP-structured JSON log entries to stdout for ingestion by the Cloud Logging Agent rather than calling the
+    // Cloud Logging API directly. This avoids the gax 60s API timeout failure mode while preserving severity mapping and
+    // resource detection. Suitable for Cloud Run / Cloud Functions / GKE workloads where the runtime already tails
+    // container stdout.
+    // https://github.com/googleapis/nodejs-logging-winston#alternative-way-to-ingest-logs-in-google-cloud-managed-environments
+    case "serverless-gcp":
+      return [createGcpTransport({ redirectToStdout: true })];
+    default:
+      return [createConsoleTransport()];
   }
+};
 
-  // If the logger is running in production mode then add the GCE winston transport. Else, add a console transport.
-  else if ((transportsConfig.environment ?? process.env.ENVIRONMENT) == "production") {
-    const { LoggingWinston } = require("@google-cloud/logging-winston");
-    transports.push(new LoggingWinston());
+export const slackTransports: TransportFactory = (env) => {
+  if (isTest()) return [];
+  const config = JSON.parse(env.SLACK_CONFIG || "null");
+  return config ? [createSlackTransport(config)] : [];
+};
+
+export const incidentIOTransports: TransportFactory = (env) => {
+  if (isTest() || !env.INCIDENT_IO_CONFIG) return [];
+  try {
+    const { disabled = false, ...config } = JSON.parse(env.INCIDENT_IO_CONFIG);
+    return disabled ? [] : [new IncidentIOTransport({ level: "error" }, incidentIOCreateConfig(config))];
+  } catch {
+    // A malformed/unsupported suppression config must not disable PagerDuty
+    // or print the incident.io token through a schema validation error.
+    console.error("Invalid INCIDENT_IO_CONFIG; incident.io transport disabled");
+    return [];
   }
+};
 
-  // If the logger is running in serverless-gcp mode, emit GCP-structured JSON log entries to stdout for ingestion by
-  // the Cloud Logging Agent rather than calling the Cloud Logging API directly. This avoids the gax 60s API timeout
-  // failure mode while preserving severity mapping and resource detection. Suitable for Cloud Run / Cloud Functions /
-  // GKE workloads where the runtime already tails container stdout.
-  // https://github.com/googleapis/nodejs-logging-winston#alternative-way-to-ingest-logs-in-google-cloud-managed-environments
-  else if ((transportsConfig.environment ?? process.env.ENVIRONMENT) == "serverless-gcp") {
-    const { LoggingWinston } = require("@google-cloud/logging-winston");
-    transports.push(new LoggingWinston({ redirectToStdout: true }));
-  } else if (transportsConfig.createConsoleTransport != undefined ? transportsConfig.createConsoleTransport : true) {
-    // Add a console transport to log to the console.
-    transports.push(createConsoleTransport());
-  }
+export const pagerDutyV2Transports: TransportFactory = (env) => {
+  if (isTest() || !env.PAGER_DUTY_V2_CONFIG) return [];
+  // to disable pdv2, pass in a "disabled=true" in configs or env.
+  const { disabled = false, ...config } = JSON.parse(env.PAGER_DUTY_V2_CONFIG);
+  // this will throw an error if an invalid configuration is present
+  return disabled ? [] : [new PagerDutyV2Transport({ level: "error" }, pagerDutyV2CreateConfig(config))];
+};
 
-  // If there is "test" in the environment then skip the slack, pagerduty and discord.
-  if (argv._.indexOf("test") == -1) {
-    // If there is a slack web hook, add to the transports array to enable slack messages.
-    const slackConfig: SlackConfig = transportsConfig.slackConfig ?? JSON.parse(process.env.SLACK_CONFIG || "null");
-    if (slackConfig) {
-      transports.push(createSlackTransport(slackConfig));
-    }
-
-    // If there is a discord config, create a new transport.
-    if (transportsConfig.discordConfig || process.env.DISCORD_CONFIG) {
-      transports.push(
-        new DiscordTransport(
-          { level: "info" },
-          transportsConfig.discordConfig ?? JSON.parse(process.env.DISCORD_CONFIG || "null"),
-        ),
-      );
-    }
-
-    // If there is a discord ticket config, create a new transport.
-    if (transportsConfig.discordTicketConfig || process.env.DISCORD_TICKET_CONFIG) {
-      const discordTicketConfig =
-        transportsConfig.discordTicketConfig ?? JSON.parse(process.env.DISCORD_TICKET_CONFIG || "null");
-      transports.push(new DiscordTicketTransport({ level: "info" }, discordTicketCreateConfig(discordTicketConfig)));
-    }
-
-    if (transportsConfig.incidentIOConfig || process.env.INCIDENT_IO_CONFIG) {
-      try {
-        const { disabled = false, ...config } =
-          transportsConfig.incidentIOConfig ?? JSON.parse(process.env.INCIDENT_IO_CONFIG || "null");
-        if (!disabled) transports.push(new IncidentIOTransport({ level: "error" }, incidentIOCreateConfig(config)));
-      } catch {
-        // A malformed/unsupported suppression config must not disable PagerDuty
-        // or print the incident.io token through a schema validation error.
-        console.error("Invalid INCIDENT_IO_CONFIG; incident.io transport disabled");
-      }
-    }
-
-    if (transportsConfig.pagerDutyV2Config || process.env.PAGER_DUTY_V2_CONFIG) {
-      // to disable pdv2, pass in a "disabled=true" in configs or env.
-      const { disabled = false, ...pagerDutyV2Config } =
-        transportsConfig.pagerDutyV2Config ?? JSON.parse(process.env.PAGER_DUTY_V2_CONFIG || "null");
-      // this will throw an error if an invalid configuration is present
-      if (!disabled) {
-        transports.push(new PagerDutyV2Transport({ level: "error" }, pagerDutyV2CreateConfig(pagerDutyV2Config)));
-      }
-    }
-  }
-  return transports;
-}
+export const defaultTransports: TransportFactory[] = [
+  platformTransports,
+  slackTransports,
+  incidentIOTransports,
+  pagerDutyV2Transports,
+];

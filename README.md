@@ -26,6 +26,22 @@ Logger.debug({
 })
 ```
 
+### Transports
+
+`createNewLogger` builds its transports from factories that each read their own environment variable.
+`defaultTransports` covers console / GCP (`ENVIRONMENT`), Slack (`SLACK_CONFIG`), incident.io (`INCIDENT_IO_CONFIG`)
+and PagerDuty (`PAGER_DUTY_V2_CONFIG`), and backs the `Logger` export. Inject anything else locally:
+
+```js
+const { createNewLogger, defaultTransports } = require("@risk-labs/logger")
+
+const myTransports = (env) => (env.MY_CONFIG ? [new MyTransport(JSON.parse(env.MY_CONFIG))] : [])
+const logger = createNewLogger({ transports: [...defaultTransports, myTransports] })
+```
+
+A transport should pass a `TransportError` to its `log()` callback on failure. Transports with `logTransportErrors: true`
+receive those errors; if none do, they go to the console.
+
 ### Parallel incident.io delivery
 
 After deploying the matching native HTTP alert source, set `INCIDENT_IO_CONFIG`
