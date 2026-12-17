@@ -13,9 +13,9 @@ export function errorStackTracerFormatter(info: TransformableInfo) {
 // plain JSON data. If the entry can't be serialized (e.g. it is circular) then return it unmodified.
 export function bigNumberFormatter(info: TransformableInfo): TransformableInfo {
   try {
-    const replaced: unknown = JSON.parse(JSON.stringify(info, bigNumberReplacer));
-    // Assigning back onto info keeps winston's symbol properties, which JSON drops.
-    return Object.assign(info, replaced);
+    const replaced: object = JSON.parse(JSON.stringify(info, bigNumberReplacer));
+    // Spreading info first keeps winston's symbol properties, which JSON drops, without mutating the caller's object.
+    return { ...info, ...replaced };
   } catch (_) {
     return info;
   }

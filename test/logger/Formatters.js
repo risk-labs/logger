@@ -14,11 +14,11 @@ describe("Formatters", function () {
     assert.equal(errorStackTracerFormatter({ error: { message: 404 } }).error, 404);
   });
 
-  it("bigNumberFormatter keeps symbol properties and serializes toJSON values", function () {
+  it("bigNumberFormatter keeps symbol properties and serializes toJSON values when it copies", function () {
     const level = Symbol.for("level");
     const info = { level: "info", message: "m", [level]: "info", amount: new BN("5"), at: new Date(0) };
     const out = bigNumberFormatter(info);
-    assert.strictEqual(out, info);
+    assert.notStrictEqual(out, info);
     assert.equal(out[level], "info");
     assert.deepEqual(Object.keys(out), ["level", "message", "amount", "at"]);
     assert.equal(out.amount, "5");

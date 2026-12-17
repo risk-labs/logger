@@ -14,13 +14,13 @@ describe("BigNumberFormatter", function () {
     assert.deepEqual(bigNumberFormatter(sample), { bn1: "10", nested: { bn2: "100", doubleNested: { bn3: "1000" } } });
   });
 
-  it("Values are kept and the caller's nested objects are not changed", function () {
+  it("Values are kept and the caller's object is not changed", function () {
     const sample = {
       val: null,
+      top: BigNumber.from(1),
       nested: { val: 100, doubleNested: { val: undefined }, val2: "1000" },
       nested2: { val: BigNumber.from(100), doubleNested: { val: 10n }, val2: new BN("1000") },
     };
-    const { nested, nested2 } = sample;
     const deepCopy = cloneDeep(sample);
 
     const output = bigNumberFormatter(sample);
@@ -28,11 +28,11 @@ describe("BigNumberFormatter", function () {
     // Undefined fields are dropped, as in JSON.
     assert.deepEqual(output, {
       val: null,
+      top: "1",
       nested: { val: 100, doubleNested: {}, val2: "1000" },
       nested2: { val: "100", doubleNested: { val: "10" }, val2: "1000" },
     });
-    assert.deepEqual(nested, deepCopy.nested);
-    assert.deepEqual(nested2, deepCopy.nested2);
+    assert.deepEqual(sample, deepCopy);
   });
 
   it("Should replace native bigints, nested and alongside BNs", function () {
