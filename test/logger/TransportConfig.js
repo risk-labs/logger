@@ -32,6 +32,14 @@ describe("Transport config validation", function () {
     assert.lengthOf(slack({ escalationPathWebhookUrls: { a: secret } }), 1);
   });
 
+  it("treats null Slack fields as unset", function () {
+    const post = sinon.stub(globalThis, "fetch").callsFake(async () => new Response(null, { status: 200 }));
+    const [transport] = slack({ defaultWebHookUrl: secret, escalationPathWebhookUrls: { a: null }, timeoutMs: null });
+    transport.log({ level: "warn", at: "Test", message: "m", notificationPath: "a" }, () => {});
+    assert.equal(post.firstCall.args[0], secret);
+    assert.lengthOf(slack({ defaultWebHookUrl: null, escalationPathWebhookUrls: null }), 1);
+  });
+
   it("ignores unknown Slack keys with a warning", function () {
     const warn = sinon.stub(console, "warn");
     assert.lengthOf(slack({ defaultWebHookUrl: secret, webhook: secret }), 1);
@@ -60,14 +68,15 @@ describe("Transport config validation", function () {
     );
   });
 
-  it("turns a transport off with null or a truthy disabled without validating the rest", function () {
-    assert.deepEqual(slack(null), []);
-    assert.deepEqual(pagerDuty(null), []);
+  it("turns a transport off with a falsy value or disabled: true without validating the rest", function () {
+    for (const value of [null, false, 0]) assert.deepEqual(slack(value), []);
+    assert.deepEqual(pagerDuty(false), []);
     assert.deepEqual(slack({ disabled: true }), []);
-    assert.deepEqual(pagerDuty({ disabled: "true" }), []);
+    assert.deepEqual(pagerDuty({ disabled: true }), []);
     assert.deepEqual(incidentIOTransports({ INCIDENT_IO_CONFIG: JSON.stringify({ disabled: true }) }), []);
     assert.lengthOf(pagerDuty({ disabled: false, integrationKey: "key" }), 1);
     assert.lengthOf(pagerDuty({ disabled: null, integrationKey: "key" }), 1);
+    assertThrowsClean(() => slack({ disabled: "false", defaultWebHookUrl: secret }), "at disabled: expected boolean");
   });
 
   it("disables incident.io on an invalid config and logs why without the token", function () {
@@ -108,17 +117,24 @@ describe("Transport config validation", function () {
     assertThrowsClean(() => parseTransportConfig("X", "{}", create), /^Invalid X$/);
   });
 
-  it("validates LOGGER_FLUSH_TIMEOUT", function () {
+  it("parses LOGGER_FLUSH_TIMEOUT, warning and using 30 when it is not a non-negative number", function () {
+    const warn = sinon.stub(console, "warn");
     const withTimeout = (value) => {
       process.env.LOGGER_FLUSH_TIMEOUT = value;
       try {
-        return createNewLogger({ transportFactories: [] }).flushTimeout;
+        const logger = createNewLogger({ transportFactories: [] });
+        // Console transports handle exceptions; drop their process listeners to stay under Node's 10-listener warning.
+        [logger, logger.transportErrorLogger].forEach(({ exceptions }) => exceptions.unhandle());
+        return logger.flushTimeout;
       } finally {
         delete process.env.LOGGER_FLUSH_TIMEOUT;
       }
     };
     assert.equal(withTimeout(""), 30);
     assert.equal(withTimeout(" 1.5\n"), 1.5);
-    for (const value of ["30s", "-1", "abc"]) assert.throws(() => withTimeout(value), "LOGGER_FLUSH_TIMEOUT must be");
+    assert.equal(withTimeout("45s"), 45);
+    assert.equal(warn.callCount, 0);
+    for (const value of ["-1", "abc"]) assert.equal(withTimeout(value), 30);
+    assert.equal(warn.callCount, 2);
   });
 });

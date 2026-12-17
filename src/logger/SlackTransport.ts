@@ -150,13 +150,23 @@ const Config = ss.object({
 });
 export type Config = ss.Infer<typeof Config>;
 
-// Turns an unknown (like JSON parsed data) into a config, or throws an error. Unknown keys were always ignored, so they
-// are dropped with a warning rather than rejected.
+// Turns an unknown (like JSON parsed data) into a config, or throws an error. The transport always treated null as unset
+// and ignored unknown keys, so nulls are dropped and unknown keys are dropped with a warning rather than rejected.
 export function createConfig(config: unknown): Config {
-  const unknownKeys = isDictionary(config) ? Object.keys(config).filter((key) => !(key in Config.schema)) : [];
+  const value = withoutNulls(config);
+  const unknownKeys = isDictionary(value) ? Object.keys(value).filter((key) => !(key in Config.schema)) : [];
   // eslint-disable-next-line no-console
   if (unknownKeys.length > 0) console.warn(`[SlackTransport] Ignoring unknown config keys: ${unknownKeys.join(", ")}`);
-  return ss.mask(config, Config);
+  return ss.mask(value, Config);
+}
+
+function withoutNulls(value: unknown): unknown {
+  if (!isDictionary(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, entry]) => entry !== null)
+      .map(([key, entry]) => [key, withoutNulls(entry)]),
+  );
 }
 
 type TransportOptions = NonNullable<ConstructorParameters<typeof Transport>[0]>;

@@ -119,12 +119,14 @@ export function generateRandomRunId() {
   return randomUUID();
 }
 
-// Seconds waitForLogger waits for transports to flush. Defaults to 30.
+// Seconds waitForLogger waits for transports to flush. Defaults to 30, also when the value is not a non-negative number.
 function parseFlushTimeout(value: string | undefined): number {
-  const seconds = value?.trim();
-  if (!seconds) return 30;
-  if (!/^\d+(\.\d+)?$/.test(seconds)) throw new Error("LOGGER_FLUSH_TIMEOUT must be a non-negative number of seconds");
-  return Number(seconds);
+  if (!value?.trim()) return 30;
+  const seconds = parseFloat(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds;
+  // eslint-disable-next-line no-console
+  console.warn("LOGGER_FLUSH_TIMEOUT is not a non-negative number of seconds; using 30");
+  return 30;
 }
 
 export interface LoggerOptions {

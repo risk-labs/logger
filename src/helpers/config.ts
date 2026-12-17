@@ -1,7 +1,7 @@
 import * as ss from "superstruct";
 import { isDictionary } from "./typeGuards";
 
-// Parses a transport's JSON env config, returning undefined for `null` or a truthy `disabled` without validating the
+// Parses a transport's JSON env config, returning undefined for a falsy value or `disabled: true` without validating the
 // rest. Errors name the variable and the failing path but never echo values: these configs hold webhook URLs and tokens.
 export function parseTransportConfig<T>(name: string, raw: string, create: (config: unknown) => T): T | undefined {
   let value: unknown;
@@ -10,10 +10,12 @@ export function parseTransportConfig<T>(name: string, raw: string, create: (conf
   } catch {
     throw new Error(`${name} is not valid JSON`);
   }
-  if (value === null) return undefined;
+  if (!value) return undefined;
   if (!isDictionary(value)) throw new Error(`${name} must be a JSON object`);
 
-  const { disabled, ...config } = value;
+  const { disabled = null, ...config } = value;
+  if (disabled !== null && typeof disabled !== "boolean")
+    throw new Error(`Invalid ${name} at disabled: expected boolean`);
   if (disabled) return undefined;
 
   try {
