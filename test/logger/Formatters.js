@@ -9,6 +9,9 @@ describe("Formatters", function () {
     assert.deepEqual(errorStackTracerFormatter({ error: [[a, b], [c]] }).error, [a.stack, b.stack, c.stack]);
     assert.equal(errorStackTracerFormatter({ error: { message: "plain object" } }).error, "plain object");
     assert.equal(errorStackTracerFormatter({ error: "a string" }).error, "a string");
+    const rpcError = { code: -32000, reason: "nonce too low" };
+    assert.deepEqual(errorStackTracerFormatter({ error: { message: rpcError } }).error, rpcError);
+    assert.equal(errorStackTracerFormatter({ error: { message: 404 } }).error, 404);
   });
 
   it("bigNumberFormatter keeps symbol properties and serializes toJSON values when it copies", function () {

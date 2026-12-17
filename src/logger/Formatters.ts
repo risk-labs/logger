@@ -30,18 +30,17 @@ export function bigNumberFormatter(info: TransformableInfo): TransformableInfo {
 
 // Handle case where `error` is an array of errors and we want to display all of the error stacks recursively.
 // i.e. `error` is in the shape: [[Error, Error], [Error], [Error, Error]]
-export function handleRecursiveErrorArray(error: unknown): string | unknown[] {
+export function handleRecursiveErrorArray(error: unknown): unknown {
   // If error is not an array, then just return error information for there is no need to recurse further.
   if (!Array.isArray(error)) return describeError(error);
   // Recursively add all errors to an array and flatten the output.
   return error.map(handleRecursiveErrorArray).flat();
 }
 
-function describeError(error: unknown): string {
-  const stack = isDictionary(error) ? error.stack : undefined;
-  const message = isDictionary(error) ? error.message : undefined;
-  if (typeof stack === "string" && stack) return stack;
-  if (typeof message === "string" && message) return message;
+// Any truthy stack or message is returned as-is, so a non-string message (e.g. an RPC error object) keeps its detail.
+function describeError(error: unknown): unknown {
+  if (isDictionary(error) && error.stack) return error.stack;
+  if (isDictionary(error) && error.message) return error.message;
   return String(error) || "could not extract error info";
 }
 
