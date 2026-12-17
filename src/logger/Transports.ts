@@ -5,9 +5,10 @@
 // Transport objects
 import { createConsoleTransport } from "./ConsoleTransport";
 import { createJsonTransport } from "./JsonTransport";
-import { createSlackTransport } from "./SlackTransport";
+import { createSlackTransport, createConfig as slackCreateConfig } from "./SlackTransport";
 import { PagerDutyV2Transport, createConfig as pagerDutyV2CreateConfig } from "./PagerDutyV2Transport";
 import { IncidentIOTransport, createConfig as incidentIOCreateConfig } from "./IncidentIOTransport";
+import { parseTransportConfig } from "../helpers/config";
 import type Transport from "winston-transport";
 import dotenv from "dotenv";
 import minimist from "minimist";
@@ -46,31 +47,29 @@ export const platformTransports: TransportFactory = (env) => {
   }
 };
 
+// The factories below throw on an invalid config, except incident.io's. `{ "disabled": true }` turns any of them off.
 export const slackTransports: TransportFactory = (env) => {
-  if (isTest()) return [];
-  const config = JSON.parse(env.SLACK_CONFIG || "null");
+  if (isTest() || !env.SLACK_CONFIG) return [];
+  const config = parseTransportConfig("SLACK_CONFIG", env.SLACK_CONFIG, slackCreateConfig);
   return config ? [createSlackTransport(config)] : [];
 };
 
 export const incidentIOTransports: TransportFactory = (env) => {
   if (isTest() || !env.INCIDENT_IO_CONFIG) return [];
   try {
-    const { disabled = false, ...config } = JSON.parse(env.INCIDENT_IO_CONFIG);
-    return disabled ? [] : [new IncidentIOTransport({ level: "error" }, incidentIOCreateConfig(config))];
-  } catch {
-    // A malformed/unsupported suppression config must not disable PagerDuty
-    // or print the incident.io token through a schema validation error.
-    console.error("Invalid INCIDENT_IO_CONFIG; incident.io transport disabled");
+    const config = parseTransportConfig("INCIDENT_IO_CONFIG", env.INCIDENT_IO_CONFIG, incidentIOCreateConfig);
+    return config ? [new IncidentIOTransport({ level: "error" }, config)] : [];
+  } catch (error) {
+    // An invalid incident.io config must not disable PagerDuty. parseTransportConfig's errors omit the token.
+    console.error(`${error instanceof Error ? error.message : "Invalid INCIDENT_IO_CONFIG"}; incident.io disabled`);
     return [];
   }
 };
 
 export const pagerDutyV2Transports: TransportFactory = (env) => {
   if (isTest() || !env.PAGER_DUTY_V2_CONFIG) return [];
-  // to disable pdv2, pass in a "disabled=true" in configs or env.
-  const { disabled = false, ...config } = JSON.parse(env.PAGER_DUTY_V2_CONFIG);
-  // this will throw an error if an invalid configuration is present
-  return disabled ? [] : [new PagerDutyV2Transport({ level: "error" }, pagerDutyV2CreateConfig(config))];
+  const config = parseTransportConfig("PAGER_DUTY_V2_CONFIG", env.PAGER_DUTY_V2_CONFIG, pagerDutyV2CreateConfig);
+  return config ? [new PagerDutyV2Transport({ level: "error" }, config)] : [];
 };
 
 export const defaultTransportFactories: TransportFactory[] = [

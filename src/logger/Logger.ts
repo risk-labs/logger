@@ -129,6 +129,13 @@ export function generateRandomRunId() {
   return randomUUID();
 }
 
+// Seconds waitForLogger waits for transports to flush. Defaults to 30.
+function parseFlushTimeout(value: string | undefined): number {
+  if (!value) return 30;
+  if (!/^\d+(\.\d+)?$/.test(value)) throw new Error("LOGGER_FLUSH_TIMEOUT must be a non-negative number of seconds");
+  return Number(value);
+}
+
 export interface LoggerOptions {
   transportFactories?: TransportFactory[]; // Defaults to defaultTransportFactories. Consumers append their own.
   transports?: Transport[]; // Pre-built transports, e.g. a SpyTransport in tests.
@@ -156,7 +163,7 @@ export function createNewLogger(options: LoggerOptions = {}): AugmentedLogger {
   const baseLogger = createBaseLogger("debug", transports, botIdentifier, runIdentifier);
 
   const logger: AugmentedLogger = Object.assign(baseLogger, {
-    flushTimeout: process.env.LOGGER_FLUSH_TIMEOUT ? parseInt(process.env.LOGGER_FLUSH_TIMEOUT) : 30,
+    flushTimeout: parseFlushTimeout(process.env.LOGGER_FLUSH_TIMEOUT),
     // Attach dedicated logger for handling and logging transport execution errors.
     transportErrorLogger: createBaseLogger(
       "error",

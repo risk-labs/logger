@@ -21,6 +21,7 @@
 //      liquidationResult: logResult});
 //    In this log the liquidation and txnConfig are objects. these are spread as nested bullet points in the slack message.
 //    The amount is a string value. This is shown as a bullet point item.
+import * as ss from "superstruct";
 import Transport from "winston-transport";
 
 import { HttpError, postJson } from "../helpers/postJson";
@@ -145,14 +146,22 @@ function slackFormatter(info: any): SlackFormatterResponse {
   }
 }
 
+const Config = ss.object({
+  defaultWebHookUrl: ss.string(),
+  escalationPathWebhookUrls: ss.optional(ss.record(ss.string(), ss.string())),
+  timeoutMs: ss.optional(ss.number()),
+});
+export type Config = ss.Infer<typeof Config>;
+
+// Turns an unknown (like JSON parsed data) into a config, or throws an error.
+export function createConfig(config: unknown): Config {
+  return ss.create(config, Config);
+}
+
 type TransportOptions = NonNullable<ConstructorParameters<typeof Transport>[0]>;
 interface Options extends TransportOptions {
   name?: string;
-  transportConfig: {
-    escalationPathWebhookUrls?: { [key: string]: string };
-    defaultWebHookUrl: string;
-    timeoutMs?: number;
-  };
+  transportConfig: Config;
   formatter: (info: any) => SlackFormatterResponse;
   mrkdwn?: boolean;
 }
@@ -341,7 +350,7 @@ function createSectionBlock(text: string): SectionBlock {
   };
 }
 
-export function createSlackTransport(transportConfig: Options["transportConfig"]): SlackHook {
+export function createSlackTransport(transportConfig: Config): SlackHook {
   return new SlackHook({
     level: "info",
     transportConfig,
