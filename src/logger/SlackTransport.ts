@@ -48,6 +48,7 @@ interface SlackFormatterResponse {
 }
 
 export const SLACK_MAX_CHAR_LIMIT = 3000;
+const REDACTION_KEEP_CHARS = 1400; // kept from each end of a line too long for one block
 // An unanswered post would otherwise hold up every later message queued for the same webhook.
 const SLACK_POST_TIMEOUT_MS = 10_000;
 
@@ -277,15 +278,17 @@ function processMessageBlocks(blocks: Block[]): Block[][] {
   // Split any block that's longer than 3000 chars by new line (\n) if possible.
   const splitBlocks = [];
   for (const block of blocks) {
-    // If any of the smaller blocks is still larger than 3000 chars then we must redact part of the message.
+    // If any of the smaller blocks is still larger than 3000 chars then we must redact the middle of its text. Cut the
+    // text rather than its JSON, which can split an escape sequence.
     for (let smallerBlock of splitByNewLine(block)) {
-      if (JSON.stringify(smallerBlock).length > SLACK_MAX_CHAR_LIMIT) {
-        const stringifiedBlock = JSON.stringify(smallerBlock);
-        const redactedBlock =
-          stringifiedBlock.substr(0, 1400) +
-          "-MESSAGE REDACTED DUE TO LENGTH-" +
-          stringifiedBlock.substr(stringifiedBlock.length - 1400, stringifiedBlock.length);
-        smallerBlock = JSON.parse(redactedBlock);
+      if (smallerBlock.type === "section" && JSON.stringify(smallerBlock).length > SLACK_MAX_CHAR_LIMIT) {
+        const { text } = smallerBlock.text;
+        if (text.length > 2 * REDACTION_KEEP_CHARS) {
+          // Drop half a surrogate pair left at either cut.
+          const head = text.slice(0, REDACTION_KEEP_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+          const tail = text.slice(-REDACTION_KEEP_CHARS).replace(/^[\uDC00-\uDFFF]/, "");
+          smallerBlock = createSectionBlock(head + "-MESSAGE REDACTED DUE TO LENGTH-" + tail);
+        }
       }
       splitBlocks.push(smallerBlock);
     }
