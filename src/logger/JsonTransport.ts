@@ -6,7 +6,6 @@ const { combine, timestamp, printf } = format;
 
 export function createJsonTransport(): winston.transports.ConsoleTransportInstance {
   return new winston.transports.Console({
-    handleExceptions: true,
     format: combine(
       timestamp(),
       printf((info) => {

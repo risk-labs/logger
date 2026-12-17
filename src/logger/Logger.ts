@@ -111,7 +111,6 @@ function createBaseLogger(
       winston.format.json(),
     ),
     transports,
-    exitOnError: !!process.env.EXIT_ON_ERROR,
   });
 }
 

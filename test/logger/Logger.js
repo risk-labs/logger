@@ -1,7 +1,7 @@
 const { assert } = require("chai");
 const sinon = require("sinon");
 const Transport = require("winston-transport");
-const { createNewLogger, waitForLogger, SpyTransport, TransportError } = require("../../dist");
+const { createNewLogger, createConsoleTransport, waitForLogger, SpyTransport, TransportError } = require("../../dist");
 
 describe("createNewLogger", function () {
   it("builds transports from the injected factories", function () {
@@ -27,6 +27,12 @@ describe("createNewLogger", function () {
     assert.equal(spy.callCount, 1);
     assert.equal(spy.lastCall.lastArg.at, "TransportErrorHandler");
     assert.equal(spy.lastCall.lastArg.message, "Error occurred while logging to Failing transport");
+  });
+
+  it("leaves uncaught exceptions to the process", function () {
+    const listeners = process.listenerCount("uncaughtException");
+    createNewLogger({ transportFactories: [], transports: [createConsoleTransport()] });
+    assert.equal(process.listenerCount("uncaughtException"), listeners);
   });
 
   it("rejects the pre-3.0.0 positional signature", function () {
