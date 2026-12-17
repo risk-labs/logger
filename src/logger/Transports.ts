@@ -73,7 +73,7 @@ export const pagerDutyV2Transports: TransportFactory = (env) => {
   return disabled ? [] : [new PagerDutyV2Transport({ level: "error" }, pagerDutyV2CreateConfig(config))];
 };
 
-export const defaultTransports: TransportFactory[] = [
+export const defaultTransportFactories: TransportFactory[] = [
   platformTransports,
   slackTransports,
   incidentIOTransports,

@@ -30,7 +30,7 @@
 import winston from "winston";
 import { TransportError } from "./TransportError";
 import { createConsoleTransport } from "./ConsoleTransport";
-import { defaultTransports, TransportFactory } from "./Transports";
+import { defaultTransportFactories, TransportFactory } from "./Transports";
 import { botIdentifyFormatter, errorStackTracerFormatter, bigNumberFormatter } from "./Formatters";
 import { noBotId } from "../constants";
 import { delay } from "../helpers/delay";
@@ -49,6 +49,16 @@ function isFlushableTransport(transport: Transport): transport is FlushableTrans
   return "isFlushed" in transport && typeof transport.isFlushed === "boolean";
 }
 
+// Transports that drain a queue in the background (e.g. from persistent storage) can expose pauseProcessing so that
+// waitForLogger can tell them to stop before termination. It should resolve once the element in flight is logged.
+interface PausableTransport extends Transport {
+  pauseProcessing(): Promise<void>;
+}
+
+function isPausableTransport(transport: Transport): transport is PausableTransport {
+  return "pauseProcessing" in transport && typeof transport.pauseProcessing === "function";
+}
+
 // Function to check that all flushable transports attached to logger are in a flushed state.
 function isLoggerFlushed(logger: AugmentedLogger): boolean {
   return logger.transports.filter(isFlushableTransport).every((transport) => transport.isFlushed);
@@ -64,6 +74,9 @@ export async function waitForLogger(logger: AugmentedLogger): Promise<void> {
   };
   // Wait for the logger to be flushed or for the logger flush timeout to be reached.
   await Promise.race([waitForFlushed(), delay(logger.flushTimeout)]);
+
+  // Signal background queue processing to pause. This waits for the current element to be logged.
+  await Promise.all(logger.transports.filter(isPausableTransport).map((transport) => transport.pauseProcessing()));
 }
 
 export interface AugmentedLogger extends _Logger {
@@ -106,19 +119,29 @@ export function generateRandomRunId() {
 }
 
 export interface LoggerOptions {
-  transports?: TransportFactory[]; // Defaults to defaultTransports. Consumers append their own factories as needed.
-  extraTransports?: Transport[]; // Pre-built transports, e.g. a SpyTransport in tests.
+  transportFactories?: TransportFactory[]; // Defaults to defaultTransportFactories. Consumers append their own.
+  transports?: Transport[]; // Pre-built transports, e.g. a SpyTransport in tests.
   botIdentifier?: string;
   runIdentifier?: string;
 }
 
-export function createNewLogger({
-  transports: factories = defaultTransports,
-  extraTransports = [],
-  botIdentifier = process.env.BOT_IDENTIFIER || noBotId,
-  runIdentifier = process.env.RUN_IDENTIFIER || generateRandomRunId(),
-}: LoggerOptions = {}): AugmentedLogger {
-  const transports = [...factories.flatMap((create) => create(process.env)), ...extraTransports];
+export function createNewLogger(options: LoggerOptions = {}): AugmentedLogger {
+  // Without this, JS callers of the pre-3.0.0 positional signature get a console-only logger with every option at its
+  // default and no error.
+  if (arguments.length > 1 || Array.isArray(options))
+    throw new Error("createNewLogger takes a single LoggerOptions object since 3.0.0");
+  const {
+    transportFactories = defaultTransportFactories,
+    transports: injectedTransports = [],
+    botIdentifier = process.env.BOT_IDENTIFIER || noBotId,
+    runIdentifier = process.env.RUN_IDENTIFIER || generateRandomRunId(),
+  } = options;
+  if (transportFactories.some((factory) => typeof factory !== "function"))
+    throw new Error("transportFactories takes (env) => Transport[] functions; pass instances via transports");
+  if (injectedTransports.some((transport) => typeof transport === "function"))
+    throw new Error("transports takes Transport instances; pass factories via transportFactories");
+
+  const transports = [...transportFactories.flatMap((create) => create(process.env)), ...injectedTransports];
   const logger = createBaseLogger("debug", transports, botIdentifier, runIdentifier) as AugmentedLogger;
 
   logger.flushTimeout = process.env.LOGGER_FLUSH_TIMEOUT ? parseInt(process.env.LOGGER_FLUSH_TIMEOUT) : 30;
