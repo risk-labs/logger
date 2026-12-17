@@ -13,3 +13,4 @@ types
 contract-types
 generated
 typechain
+pnpm-lock.yaml

@@ -28,17 +28,20 @@ jobs:
         id: release
         uses: manovotny/github-releases-for-automated-package-publishing-action@v2.0.1
 
-      - name: Install dependencies
-        run: yarn install --frozen-lockfile
-
-      - name: Build
-        run: yarn build
-
       # Setup .npmrc file to publish to npm
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           registry-url: "https://registry.npmjs.org"
+
+      - name: Install pnpm
+        run: npm install --global pnpm@10.34.9
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
 
       # Pinned to a major rather than `latest`: npm majors raise their required node version over time
       # (npm@12 dropped node 20 and broke this workflow), so `latest` can break the release at any moment.
@@ -62,7 +65,7 @@ jobs:
       # version of a package (ie. 1.2.3).
       #
       # This example is using npm to publish, but you could just as easily
-      # use yarn, if you prefer. It's also publishing to the NPM registry,
+      # use pnpm, if you prefer. It's also publishing to the NPM registry,
       # thus, it's using `NPM_TOKEN`, but you could just as easily use
       # `GITHUB_TOKEN` if you were publishing to the GitHub Package registry.
 

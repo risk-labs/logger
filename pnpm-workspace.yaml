@@ -1,0 +1,14 @@
+# pnpm 10 skips dependency install scripts unless they are listed here; strictDepBuilds fails on any other.
+strictDepBuilds: true
+onlyBuiltDependencies:
+  - protobufjs
+
+# Supply-chain guards, applied when versions are resolved (not on --frozen-lockfile installs).
+# Resolve only versions at least 7 days old (minutes).
+minimumReleaseAge: 10080
+# Refuse a version published with weaker trust evidence than earlier ones (e.g. provenance dropped).
+trustPolicy: no-downgrade
+# Check only versions under a year old (minutes).
+trustPolicyIgnoreAfter: 525600
+# Refuse git and tarball dependencies below the top level.
+blockExoticSubdeps: true

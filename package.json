@@ -1,6 +1,6 @@
 {
   "name": "@risk-labs/logger",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "description": "Logger library",
   "dependencies": {
     "@discordjs/rest": "^2.6.1",
@@ -10,6 +10,7 @@
     "@redis/client": "^5.12.1",
     "discord-api-types": "^0.38.43",
     "dotenv": "^17.3.1",
+    "logform": "^2.7.0",
     "minimist": "^1.2.0",
     "superstruct": "^2.0.2",
     "winston": "^3.17.0",
@@ -52,5 +53,6 @@
   },
   "bugs": {
     "url": "https://github.com/risk-labs/logger/issues"
-  }
+  },
+  "packageManager": "pnpm@10.34.9"
 }
