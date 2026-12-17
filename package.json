@@ -6,12 +6,9 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@discordjs/rest": "^2.6.1",
     "@google-cloud/firestore": "^9.4.1",
     "@google-cloud/logging-winston": "^7.3.0",
     "@pagerduty/pdjs": "^2.2.4",
-    "@redis/client": "^5.12.1",
-    "discord-api-types": "^0.38.43",
     "dotenv": "^17.3.1",
     "logform": "^2.7.0",
     "minimist": "^1.2.0",
