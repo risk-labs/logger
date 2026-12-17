@@ -46,16 +46,25 @@ function isLoggerFlushed(logger: AugmentedLogger): boolean {
   return logger.transports.filter(isFlushableTransport).every((transport) => transport.isFlushed);
 }
 
+// Resolves when promise settles or after s seconds, whichever comes first, and clears the timer either way.
+async function settleWithin(promise: Promise<unknown>, s: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, s * 1000)));
+  try {
+    await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // This async function can be called by a bot if the log message is generated right before the process terminates.
 // This method will check if all transports attached to AugmentedLogger having isFlushed getter return it as true. If
 // not, it will block until such time that all these transports have been flushed. This still can exit before all
-// transports are flushed if the logger flush timeout is reached.
+// transports are flushed if the logger flush timeout is reached. No poll or timer outlives the call, so the process can
+// exit on its own once it returns.
 export async function waitForLogger(logger: AugmentedLogger): Promise<void> {
-  const waitForFlushed = async (): Promise<void> => {
-    while (!isLoggerFlushed(logger)) await delay(0.5); // While the logger is not flushed, wait for it to be flushed.
-  };
-  // Wait for the logger to be flushed or for the logger flush timeout to be reached.
-  await Promise.race([waitForFlushed(), delay(logger.flushTimeout)]);
+  const deadline = Date.now() + logger.flushTimeout * 1000;
+  while (!isLoggerFlushed(logger) && Date.now() < deadline) await delay(Math.min(0.5, (deadline - Date.now()) / 1000));
 
   // Signal background queue processing to pause, waiting for the current element to be logged. Bounded by the flush
   // timeout too, so a transport that never settles cannot hang shutdown. Skipped when no transport is pausable so that
@@ -69,7 +78,7 @@ export async function waitForLogger(logger: AugmentedLogger): Promise<void> {
       logger.transportErrorLogger.error({ at: "TransportErrorHandler", message: "Error pausing transport", error });
     }
   });
-  await Promise.race([Promise.all(pauses), delay(logger.flushTimeout)]);
+  await settleWithin(Promise.all(pauses), logger.flushTimeout);
 }
 
 export interface AugmentedLogger extends _Logger {
