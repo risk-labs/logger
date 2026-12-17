@@ -75,8 +75,19 @@ export async function waitForLogger(logger: AugmentedLogger): Promise<void> {
   // Wait for the logger to be flushed or for the logger flush timeout to be reached.
   await Promise.race([waitForFlushed(), delay(logger.flushTimeout)]);
 
-  // Signal background queue processing to pause. This waits for the current element to be logged.
-  await Promise.all(logger.transports.filter(isPausableTransport).map((transport) => transport.pauseProcessing()));
+  // Signal background queue processing to pause, waiting for the current element to be logged. Bounded by the flush
+  // timeout too, so a transport that never settles cannot hang shutdown. Skipped when no transport is pausable so that
+  // no further timer is started.
+  const pausable = logger.transports.filter(isPausableTransport);
+  if (pausable.length === 0) return;
+  const pauses = pausable.map(async (transport) => {
+    try {
+      await transport.pauseProcessing();
+    } catch (error) {
+      logger.transportErrorLogger.error({ at: "TransportErrorHandler", message: "Error pausing transport", error });
+    }
+  });
+  await Promise.race([Promise.all(pauses), delay(logger.flushTimeout)]);
 }
 
 export interface AugmentedLogger extends _Logger {

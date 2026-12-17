@@ -46,8 +46,9 @@ its own failures to the callback (`PagerDutyV2Transport` swallows them): winston
 transport-error logger and the report would be lost.
 
 `waitForLogger` waits for every transport with an `isFlushed` getter, up to `LOGGER_FLUSH_TIMEOUT` seconds, then awaits
-`pauseProcessing()` on every transport that has one. A transport draining a background queue should stop pulling from it
-there and resolve once the element in flight is logged.
+`pauseProcessing()` on every transport that has one, for up to another `LOGGER_FLUSH_TIMEOUT` seconds. A transport
+draining a background queue should stop pulling from it there and resolve once the element in flight is logged. A
+failure goes to the transport-error logger rather than to the caller.
 
 ### Parallel incident.io delivery
 

@@ -50,4 +50,26 @@ describe("createNewLogger", function () {
     await waitForLogger(logger);
     assert.isTrue(pauseProcessing.calledOnce);
   });
+
+  it("waitForLogger stops waiting for pauseProcessing at the flush timeout", async function () {
+    const pauseProcessing = sinon.stub().returns(new Promise(() => {}));
+    const queued = Object.assign(new SpyTransport({}, { spy: sinon.spy() }), { pauseProcessing });
+    const logger = createNewLogger({ transportFactories: [], transports: [queued] });
+    logger.flushTimeout = 0.05;
+    await waitForLogger(logger);
+    assert.isTrue(pauseProcessing.calledOnce);
+  });
+
+  it("waitForLogger reports pauseProcessing failures to the transport-error logger", async function () {
+    const spy = sinon.spy();
+    const sink = Object.assign(new SpyTransport({ level: "error" }, { spy }), { logTransportErrors: true });
+    const queued = Object.assign(new SpyTransport({}, { spy: sinon.spy() }), {
+      pauseProcessing: sinon.stub().rejects(new Error("boom")),
+    });
+    const logger = createNewLogger({ transportFactories: [], transports: [sink, queued] });
+    logger.flushTimeout = 0;
+    await waitForLogger(logger);
+    assert.equal(spy.callCount, 1);
+    assert.equal(spy.lastCall.lastArg.message, "Error pausing transport");
+  });
 });
