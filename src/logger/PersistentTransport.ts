@@ -1,7 +1,7 @@
 // This transport stores log info to Redis cache. It is intended to be used as base class for other transports to manage
 // their log queue. Persistent queue management is required when transport is rate limiting and otherwise would not be
 // able to process all memory queue messages within its run cycle (e.g. Discord Ticketing).
-import { createClient } from "redis";
+import { createClient, RedisClientType } from "@redis/client";
 import Transport from "winston-transport";
 
 import { noBotId, redisDefaultUrl } from "../constants";
@@ -9,7 +9,8 @@ import { delay } from "../helpers/delay";
 import { isDictionary } from "../helpers/typeGuards";
 import { TransportError } from "./TransportError";
 
-type _RedisClient = ReturnType<typeof createClient>;
+// The client createClient({ url }) returns: no modules, functions or scripts, RESP2.
+type _RedisClient = RedisClientType<{}, {}, {}, 2>;
 
 type TransportOptions = ConstructorParameters<typeof Transport>[0];
 
