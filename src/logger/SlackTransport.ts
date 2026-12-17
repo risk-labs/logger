@@ -112,17 +112,13 @@ function slackFormatter(info: any): SlackFormatterResponse {
             });
           }
         }
-        // Else, if the input is not an object then print the values as key value pairs. First check for addresses or txs
-      } else if (info[key]) {
+        // Else print the value as a key value pair. Falsy values are shown too, and a null or undefined param shows as
+        // null so that we still see the key.
+      } else {
         formattedResponse.blocks.push({
           type: "section",
-          text: { type: "mrkdwn", text: ` • _${key}_: ${info[key]}\n` },
+          text: { type: "mrkdwn", text: ` • _${key}_: ${info[key] ?? null}\n` },
         });
-
-        // Else, if the value from the key value pair is null still show the key in the log. For example if a param is
-        // logged but empty we still want to see the key.
-      } else if (info[key] == null) {
-        formattedResponse.blocks.push({ type: "section", text: { type: "mrkdwn", text: ` • _${key}_: null` } });
       }
     }
     // Add a divider to the end of the message to help distinguish messages in long lists.
