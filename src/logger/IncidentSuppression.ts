@@ -1,4 +1,4 @@
-import { Firestore, Timestamp } from "@google-cloud/firestore";
+import type * as FirestoreSdk from "@google-cloud/firestore";
 import { createHash } from "crypto";
 
 export type SuppressionConfig = {
@@ -168,16 +168,23 @@ export function advanceCounter(
   };
 }
 
+// Loaded on first use, so that consumers without a suppression policy do not load the Firestore client.
+function loadFirestore(): typeof FirestoreSdk {
+  return require("@google-cloud/firestore");
+}
+
 export class FirestoreCounterStore implements CounterStore {
-  private readonly clients = new Map<string, Firestore>();
-  private client(config: SuppressionConfig): Firestore {
+  private readonly clients = new Map<string, FirestoreSdk.Firestore>();
+  private client(config: SuppressionConfig): FirestoreSdk.Firestore {
     const key = `${config.projectId}/${config.databaseId}`;
+    const { Firestore } = loadFirestore();
     if (!this.clients.has(key))
       this.clients.set(key, new Firestore({ projectId: config.projectId, databaseId: config.databaseId }));
     return this.clients.get(key)!;
   }
   async record(config: SuppressionConfig, rule: Rule, occurrenceId: string): Promise<Decision> {
     const db = this.client(config);
+    const { Timestamp } = loadFirestore();
     const namespace = `${config.service}-v${config.policyVersion}-${rule.id}`;
     const counterRef = db.collection("counters").doc(namespace);
     const receiptRef = db

@@ -1,5 +1,7 @@
 const { assert } = require("chai");
 const sinon = require("sinon");
+const path = require("path");
+const { execFileSync } = require("child_process");
 const { Firestore, Timestamp } = require("@google-cloud/firestore");
 const {
   rules,
@@ -236,5 +238,14 @@ describe("Firestore suppression transaction", () => {
     const result = new FirestoreCounterStore().record(config, rules.uma[0], "x").catch((e) => e);
     await clock.tickAsync(10000);
     assert.include((await result).message, "page withheld");
+  });
+});
+
+describe("Firestore loading", () => {
+  it("waits until a suppression policy is evaluated", () => {
+    // A fresh process: this file has already loaded Firestore.
+    const script = `require(${JSON.stringify(path.resolve(__dirname, "../../dist"))});
+      console.log(Object.keys(require.cache).some((key) => key.includes("@google-cloud/firestore")));`;
+    assert.equal(execFileSync(process.execPath, ["-e", script]).toString().trim(), "false");
   });
 });
