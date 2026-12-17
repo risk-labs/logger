@@ -14,58 +14,25 @@ describe("BigNumberFormatter", function () {
     assert.deepEqual(bigNumberFormatter(sample), { bn1: "10", nested: { bn2: "100", doubleNested: { bn3: "1000" } } });
   });
 
-  it("Non BNs are not modified and the original object is not changed", function () {
-    const sample = { val: null, nested: { val: 100, doubleNested: { val: undefined }, val2: "1000" } };
-
-    const shallowCopy = sample;
-    const deepCopy = cloneDeep(sample);
-
-    const output = bigNumberFormatter(sample);
-
-    // All references and values should be unchanged.
-    assert.deepEqual(output, deepCopy);
-    assert.equal(output, shallowCopy);
-    assert.equal(shallowCopy, sample);
-  });
-
-  it("Only parts of the object that involve BNs are deep copied", function () {
+  it("Values are kept and the caller's nested objects are not changed", function () {
     const sample = {
       val: null,
       nested: { val: 100, doubleNested: { val: undefined }, val2: "1000" },
-      nested2: { val: BigNumber.from(100), doubleNested: { val: undefined }, val2: new BN("1000") },
+      nested2: { val: BigNumber.from(100), doubleNested: { val: 10n }, val2: new BN("1000") },
     };
-
-    const shallowCopy = sample;
+    const { nested, nested2 } = sample;
     const deepCopy = cloneDeep(sample);
-    const nestedShallowCopy = sample.nested;
-    const nestedDeepCopy = cloneDeep(sample.nested);
-    const nested2ShallowCopy = sample.nested2;
-    const nested2DeepCopy = cloneDeep(sample.nested2);
 
     const output = bigNumberFormatter(sample);
 
-    // The BigNumbers/BNs should have been coverted correctly.
+    // Undefined fields are dropped, as in JSON.
     assert.deepEqual(output, {
       val: null,
-      nested: { val: 100, doubleNested: { val: undefined }, val2: "1000" },
-      nested2: { val: "100", doubleNested: { val: undefined }, val2: "1000" },
+      nested: { val: 100, doubleNested: {}, val2: "1000" },
+      nested2: { val: "100", doubleNested: { val: "10" }, val2: "1000" },
     });
-
-    // The nested sub-object should still be the same reference and should not have been modified.
-    assert.equal(output.nested, nestedShallowCopy);
-    assert.deepEqual(output.nested, nestedDeepCopy);
-
-    // The nested2 sub-object contained BNs so it should not be the same reference and the original reference shouldn't
-    // be modified.
-    assert.notEqual(output.nested2, nested2ShallowCopy);
-    assert.notDeepEqual(output.nested2, nested2DeepCopy);
-    assert.deepEqual(nested2ShallowCopy, nested2DeepCopy);
-
-    // The top level object contained BNs so it should not be the same reference and the original reference shouldn't
-    // be modified.
-    assert.notEqual(output, shallowCopy);
-    assert.notDeepEqual(output, deepCopy);
-    assert.deepEqual(shallowCopy, deepCopy);
+    assert.deepEqual(nested, deepCopy.nested);
+    assert.deepEqual(nested2, deepCopy.nested2);
   });
 
   it("Should replace native bigints, nested and alongside BNs", function () {
@@ -95,23 +62,11 @@ describe("BigNumberFormatter", function () {
     assert.equal(JSON.stringify(bigNumberFormatter(sample)), '{"at":"test","nested":{"big":"10"}}');
   });
 
-  it("Only parts of the object that involve bigints are deep copied", function () {
-    const sample = { plain: { val: 100 }, withBig: { val: 10n } };
-    const plainShallowCopy = sample.plain;
-
-    const output = bigNumberFormatter(sample);
-
-    assert.deepEqual(output, { plain: { val: 100 }, withBig: { val: "10" } });
-    assert.equal(output.plain, plainShallowCopy);
-  });
-
   it("Arrays stay arrays when their elements are replaced", function () {
     const sample = { bigs: [1n, 2n], bns: [BigNumber.from(3), new BN("4")], fills: [{ amt: 5n }], plain: [6] };
-    const plainShallowCopy = sample.plain;
 
     const output = bigNumberFormatter(sample);
 
     assert.equal(JSON.stringify(output), '{"bigs":["1","2"],"bns":["3","4"],"fills":[{"amt":"5"}],"plain":[6]}');
-    assert.equal(output.plain, plainShallowCopy);
   });
 });

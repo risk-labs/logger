@@ -9,20 +9,13 @@ export function errorStackTracerFormatter(info: TransformableInfo) {
   return info;
 }
 
-// Iterate over each element in the log and see if it is a big number. if it is, then try casting it to a string to
-// make it more readable. If something goes wrong in parsing the object (it's too large or something else) then simply
-// return the original log entry without modifying it.
+// Replace each native bigint, Ethers BigNumber and bn.js BN with its decimal string via a JSON round trip, leaving
+// plain JSON data. If the entry can't be serialized (e.g. it is circular) then return it unmodified.
 export function bigNumberFormatter(info: TransformableInfo): TransformableInfo {
   try {
-    // Replacements is undefined if and only if no BigNumbers were found, in which case the original object is returned.
-    const replacements = replaceBigNumbers(info);
-    if (!replacements) return info;
-    const out: TransformableInfo = { ...info, ...replacements };
-
-    // Because winston depends on some non-enumerable symbol properties, we explicitly copy those over, as they are not
-    // handled in replaceBigNumbers. This only needs to happen if logEntry is being replaced.
-    for (const symbol of Object.getOwnPropertySymbols(info)) out[symbol] = info[symbol];
-    return out;
+    const replaced: unknown = JSON.parse(JSON.stringify(info, bigNumberReplacer));
+    // Assigning back onto info keeps winston's symbol properties, which JSON drops.
+    return Object.assign(info, replaced);
   } catch (_) {
     return info;
   }
@@ -53,31 +46,11 @@ export function botIdentifyFormatter(botIdentifier: string, runIdentifier: strin
   };
 }
 
-// Traverse a potentially nested object and replace any element that is a native bigint, an Ethers BigNumber or a
-// bn.js BN with the string version of it for easy logging. Returns the replaced entries, or undefined if nothing changed.
-function replaceBigNumbers(obj: object): Record<string, unknown> | undefined {
-  // This does a DFS, recursively calling this function to find the desired value for each key.
-  // It doesn't modify the original object. Instead, it creates an array of keys and updated values.
-  let copyNeeded = false;
-  const replacements = Object.entries(obj).map(([key, value]): [string, unknown] => {
-    const replaced = replaceBigNumber(value);
-    // This will catch any values that were changed by value _or_ by reference.
-    if (replaced !== value) copyNeeded = true;
-    return [key, replaced];
-  });
-  // Only copy if something changed.
-  return copyNeeded ? Object.fromEntries(replacements) : undefined;
-}
-
-function replaceBigNumber(value: unknown): unknown {
-  // Native bigints are primitives, so stringifiableBigNumberLike misses them; JSON.stringify throws on them.
-  if (typeof value === "bigint" || stringifiableBigNumberLike(value)) return String(value);
-  if (typeof value !== "object" || value === null) return value;
-  if ("toJSON" in value && typeof value.toJSON === "function") return value.toJSON();
-  const replacements = replaceBigNumbers(value);
-  if (!replacements) return value;
-  // Arrays are copied as arrays.
-  return Array.isArray(value) ? Object.assign([], replacements) : replacements;
+// this[key] is the raw value, before toJSON turns a BigNumber into {type, hex} and a BN into hex. JSON.stringify throws
+// on a native bigint, and stringifiableBigNumberLike misses it as a primitive.
+function bigNumberReplacer(this: object, key: string, value: unknown): unknown {
+  const raw: unknown = Reflect.get(this, key);
+  return typeof raw === "bigint" || stringifiableBigNumberLike(raw) ? String(raw) : value;
 }
 
 // This function is a best effort dependency-free reimplementation of the following evaluation:
