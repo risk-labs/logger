@@ -26,6 +26,30 @@ Logger.debug({
 })
 ```
 
+### Transports
+
+`createNewLogger` builds its transports from factories that each read their own environment variable.
+`defaultTransportFactories` covers console / GCP (`ENVIRONMENT`), Slack (`SLACK_CONFIG`), incident.io
+(`INCIDENT_IO_CONFIG`) and PagerDuty (`PAGER_DUTY_V2_CONFIG`), and backs the `Logger` export. Inject anything else
+locally, as factories via `transportFactories` or as pre-built instances via `transports`:
+
+```js
+const { createNewLogger, defaultTransportFactories } = require("@risk-labs/logger")
+
+const myTransports = (env) => (env.MY_CONFIG ? [new MyTransport(JSON.parse(env.MY_CONFIG))] : [])
+const logger = createNewLogger({ transportFactories: [...defaultTransportFactories, myTransports] })
+```
+
+A transport should pass a `TransportError` to its `log()` callback on failure. Transports with `logTransportErrors: true`
+receive those errors; if none do, they go to the console. A transport that sets `logTransportErrors: true` must not pass
+its own failures to the callback (`PagerDutyV2Transport` swallows them): winston would unpipe it from the
+transport-error logger and the report would be lost.
+
+`waitForLogger` waits for every transport with an `isFlushed` getter, up to `LOGGER_FLUSH_TIMEOUT` seconds, then awaits
+`pauseProcessing()` on every transport that has one, for up to another `LOGGER_FLUSH_TIMEOUT` seconds. A transport
+draining a background queue should stop pulling from it there and resolve once the element in flight is logged. A
+failure goes to the transport-error logger rather than to the caller.
+
 ### Parallel incident.io delivery
 
 After deploying the matching native HTTP alert source, set `INCIDENT_IO_CONFIG`

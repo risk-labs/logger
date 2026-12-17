@@ -28,10 +28,9 @@
 // });
 
 import winston from "winston";
-import { PagerDutyV2Transport } from "./PagerDutyV2Transport";
 import { TransportError } from "./TransportError";
 import { createConsoleTransport } from "./ConsoleTransport";
-import { createTransports } from "./Transports";
+import { defaultTransportFactories, TransportFactory } from "./Transports";
 import { botIdentifyFormatter, errorStackTracerFormatter, bigNumberFormatter } from "./Formatters";
 import { noBotId } from "../constants";
 import { delay } from "../helpers/delay";
@@ -50,6 +49,16 @@ function isFlushableTransport(transport: Transport): transport is FlushableTrans
   return "isFlushed" in transport && typeof transport.isFlushed === "boolean";
 }
 
+// Transports that drain a queue in the background (e.g. from persistent storage) can expose pauseProcessing so that
+// waitForLogger can tell them to stop before termination. It should resolve once the element in flight is logged.
+interface PausableTransport extends Transport {
+  pauseProcessing(): Promise<void>;
+}
+
+function isPausableTransport(transport: Transport): transport is PausableTransport {
+  return "pauseProcessing" in transport && typeof transport.pauseProcessing === "function";
+}
+
 // Function to check that all flushable transports attached to logger are in a flushed state.
 function isLoggerFlushed(logger: AugmentedLogger): boolean {
   return logger.transports.filter(isFlushableTransport).every((transport) => transport.isFlushed);
@@ -65,6 +74,20 @@ export async function waitForLogger(logger: AugmentedLogger): Promise<void> {
   };
   // Wait for the logger to be flushed or for the logger flush timeout to be reached.
   await Promise.race([waitForFlushed(), delay(logger.flushTimeout)]);
+
+  // Signal background queue processing to pause, waiting for the current element to be logged. Bounded by the flush
+  // timeout too, so a transport that never settles cannot hang shutdown. Skipped when no transport is pausable so that
+  // no further timer is started.
+  const pausable = logger.transports.filter(isPausableTransport);
+  if (pausable.length === 0) return;
+  const pauses = pausable.map(async (transport) => {
+    try {
+      await transport.pauseProcessing();
+    } catch (error) {
+      logger.transportErrorLogger.error({ at: "TransportErrorHandler", message: "Error pausing transport", error });
+    }
+  });
+  await Promise.race([Promise.all(pauses), delay(logger.flushTimeout)]);
 }
 
 export interface AugmentedLogger extends _Logger {
@@ -92,13 +115,12 @@ function createBaseLogger(
   });
 }
 
-// Filter to select reliable transports that can be used to log transport execution errors from other transports.
-// Currently only the PagerDuty transport is supported and only if it is explicitly configured to log transport errors.
-// When none are configured, fall back to a console transport: without it the transport-error logger has no
-// transports at all and failures of the primary transports are silently dropped.
+// Transports opt in to logging transport execution errors from other transports by setting `logTransportErrors: true`
+// (e.g. a configured PagerDutyV2Transport). When none do, fall back to a console transport: without it the
+// transport-error logger has no transports at all and failures of the primary transports are silently dropped.
 function filterLogErrorTransports(transports: Transport[]): Transport[] {
   const errorTransports = transports.filter(
-    (transport) => transport instanceof PagerDutyV2Transport && transport.logTransportErrors,
+    (transport) => "logTransportErrors" in transport && transport.logTransportErrors === true,
   );
   return errorTransports.length > 0 ? errorTransports : [createConsoleTransport()];
 }
@@ -107,24 +129,42 @@ export function generateRandomRunId() {
   return randomUUID();
 }
 
-export function createNewLogger(
-  injectedTransports: Transport[] = [],
-  transportsConfig = {},
-  botIdentifier = process.env.BOT_IDENTIFIER || noBotId,
-  runIdentifier = process.env.RUN_IDENTIFIER || generateRandomRunId(),
-): AugmentedLogger {
-  const transports = [...createTransports(transportsConfig), ...injectedTransports];
-  const logger = createBaseLogger("debug", transports, botIdentifier, runIdentifier) as AugmentedLogger;
+export interface LoggerOptions {
+  transportFactories?: TransportFactory[]; // Defaults to defaultTransportFactories. Consumers append their own.
+  transports?: Transport[]; // Pre-built transports, e.g. a SpyTransport in tests.
+  botIdentifier?: string;
+  runIdentifier?: string;
+}
 
-  logger.flushTimeout = process.env.LOGGER_FLUSH_TIMEOUT ? parseInt(process.env.LOGGER_FLUSH_TIMEOUT) : 30;
+export function createNewLogger(options: LoggerOptions = {}): AugmentedLogger {
+  // Without this, JS callers of the pre-3.0.0 positional signature get a console-only logger with every option at its
+  // default and no error.
+  if (arguments.length > 1 || Array.isArray(options))
+    throw new Error("createNewLogger takes a single LoggerOptions object since 3.0.0");
+  const {
+    transportFactories = defaultTransportFactories,
+    transports: injectedTransports = [],
+    botIdentifier = process.env.BOT_IDENTIFIER || noBotId,
+    runIdentifier = process.env.RUN_IDENTIFIER || generateRandomRunId(),
+  } = options;
+  if (transportFactories.some((factory) => typeof factory !== "function"))
+    throw new Error("transportFactories takes (env) => Transport[] functions; pass instances via transports");
+  if (injectedTransports.some((transport) => typeof transport === "function"))
+    throw new Error("transports takes Transport instances; pass factories via transportFactories");
 
-  // Attach dedicated logger for handling and logging transport execution errors.
-  logger.transportErrorLogger = createBaseLogger(
-    "error",
-    filterLogErrorTransports(logger.transports),
-    botIdentifier,
-    runIdentifier,
-  );
+  const transports = [...transportFactories.flatMap((create) => create(process.env)), ...injectedTransports];
+  const baseLogger = createBaseLogger("debug", transports, botIdentifier, runIdentifier);
+
+  const logger: AugmentedLogger = Object.assign(baseLogger, {
+    flushTimeout: process.env.LOGGER_FLUSH_TIMEOUT ? parseInt(process.env.LOGGER_FLUSH_TIMEOUT) : 30,
+    // Attach dedicated logger for handling and logging transport execution errors.
+    transportErrorLogger: createBaseLogger(
+      "error",
+      filterLogErrorTransports(baseLogger.transports),
+      botIdentifier,
+      runIdentifier,
+    ),
+  });
   logger.on("error", (error) => {
     if (error instanceof TransportError) {
       // We can detect transport source and failed log info from the error object if it is a TransportError.

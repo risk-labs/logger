@@ -3,7 +3,7 @@
 // dependency does not earn its keep here.
 
 // Thrown when the server responds with a non-2xx status. Carries what the transports need to decide whether the
-// failure is worth retrying: Slack sends its back off in a `Retry-After` header, Discord in a `retry_after` body field.
+// failure is worth retrying, e.g. Slack sends its back off in a `Retry-After` header.
 export class HttpError extends Error {
   constructor(
     readonly status: number,
