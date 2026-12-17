@@ -121,9 +121,10 @@ export function generateRandomRunId() {
 
 // Seconds waitForLogger waits for transports to flush. Defaults to 30.
 function parseFlushTimeout(value: string | undefined): number {
-  if (!value) return 30;
-  if (!/^\d+(\.\d+)?$/.test(value)) throw new Error("LOGGER_FLUSH_TIMEOUT must be a non-negative number of seconds");
-  return Number(value);
+  const seconds = value?.trim();
+  if (!seconds) return 30;
+  if (!/^\d+(\.\d+)?$/.test(seconds)) throw new Error("LOGGER_FLUSH_TIMEOUT must be a non-negative number of seconds");
+  return Number(seconds);
 }
 
 export interface LoggerOptions {

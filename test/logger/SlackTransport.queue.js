@@ -31,6 +31,19 @@ describe("SlackTransport: rate-limited delivery", function () {
     assert.equal(parseRetryAfterMs("-1"), null);
   });
 
+  it("drops logs with no escalation path when there is no default webhook", async function () {
+    const alerts = "https://hooks.slack.com/alerts";
+    const t = createSlackTransport({ escalationPathWebhookUrls: { alerts } });
+    emit(t, 1);
+    emit(t, 2, "alerts");
+    await clock.tickAsync(0);
+    assert.deepEqual(
+      post.getCalls().map((call) => call.args[0]),
+      [alerts],
+    );
+    assert.isTrue(t.isFlushed);
+  });
+
   it("sends queued messages back-to-back, one at a time", async function () {
     const t = transport();
     emit(t, 1);

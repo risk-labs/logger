@@ -47,7 +47,7 @@ export const platformTransports: TransportFactory = (env) => {
   }
 };
 
-// The factories below throw on an invalid config, except incident.io's. `{ "disabled": true }` turns any of them off.
+// The factories below throw on an invalid config, except incident.io's. `null` or `{ "disabled": true }` turns any off.
 export const slackTransports: TransportFactory = (env) => {
   if (isTest() || !env.SLACK_CONFIG) return [];
   const config = parseTransportConfig("SLACK_CONFIG", env.SLACK_CONFIG, slackCreateConfig);

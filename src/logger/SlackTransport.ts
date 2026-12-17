@@ -25,6 +25,7 @@ import * as ss from "superstruct";
 import Transport from "winston-transport";
 
 import { HttpError, postJson } from "../helpers/postJson";
+import { isDictionary } from "../helpers/typeGuards";
 
 interface MarkdownText {
   type: "mrkdwn";
@@ -143,15 +144,19 @@ function slackFormatter(info: any): SlackFormatterResponse {
 }
 
 const Config = ss.object({
-  defaultWebHookUrl: ss.string(),
+  defaultWebHookUrl: ss.optional(ss.string()), // Without it, logs with no escalation path are dropped.
   escalationPathWebhookUrls: ss.optional(ss.record(ss.string(), ss.string())),
   timeoutMs: ss.optional(ss.number()),
 });
 export type Config = ss.Infer<typeof Config>;
 
-// Turns an unknown (like JSON parsed data) into a config, or throws an error.
+// Turns an unknown (like JSON parsed data) into a config, or throws an error. Unknown keys were always ignored, so they
+// are dropped with a warning rather than rejected.
 export function createConfig(config: unknown): Config {
-  return ss.create(config, Config);
+  const unknownKeys = isDictionary(config) ? Object.keys(config).filter((key) => !(key in Config.schema)) : [];
+  // eslint-disable-next-line no-console
+  if (unknownKeys.length > 0) console.warn(`[SlackTransport] Ignoring unknown config keys: ${unknownKeys.join(", ")}`);
+  return ss.mask(config, Config);
 }
 
 type TransportOptions = NonNullable<ConstructorParameters<typeof Transport>[0]>;
@@ -169,7 +174,7 @@ const RETRY_BASE_MS = 1000; // first retry wait when Slack sent no Retry-After; 
 class SlackHook extends Transport {
   private name: string;
   private readonly escalationPathWebhookUrls: { [key: string]: string };
-  private readonly defaultWebHookUrl: string;
+  private readonly defaultWebHookUrl?: string;
   private readonly formatter: (info: any) => SlackFormatterResponse;
   private readonly mrkdwn: boolean;
   private readonly timeoutMs: number;
@@ -192,6 +197,7 @@ class SlackHook extends Transport {
     // If the log contains a notification path then use a custom slack webhook service. This lets the transport route to
     // different slack channels depending on the context of the log.
     const webhookUrl = this.escalationPathWebhookUrls[info.notificationPath] ?? this.defaultWebHookUrl;
+    if (webhookUrl === undefined) return callback();
 
     const payload: { blocks?: Block[]; text?: string; mrkdwn?: boolean } = { mrkdwn: this.mrkdwn };
     let bodies: (typeof payload)[] = [];
