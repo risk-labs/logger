@@ -142,17 +142,18 @@ export function createNewLogger(options: LoggerOptions = {}): AugmentedLogger {
     throw new Error("transports takes Transport instances; pass factories via transportFactories");
 
   const transports = [...transportFactories.flatMap((create) => create(process.env)), ...injectedTransports];
-  const logger = createBaseLogger("debug", transports, botIdentifier, runIdentifier) as AugmentedLogger;
+  const baseLogger = createBaseLogger("debug", transports, botIdentifier, runIdentifier);
 
-  logger.flushTimeout = process.env.LOGGER_FLUSH_TIMEOUT ? parseInt(process.env.LOGGER_FLUSH_TIMEOUT) : 30;
-
-  // Attach dedicated logger for handling and logging transport execution errors.
-  logger.transportErrorLogger = createBaseLogger(
-    "error",
-    filterLogErrorTransports(logger.transports),
-    botIdentifier,
-    runIdentifier,
-  );
+  const logger: AugmentedLogger = Object.assign(baseLogger, {
+    flushTimeout: process.env.LOGGER_FLUSH_TIMEOUT ? parseInt(process.env.LOGGER_FLUSH_TIMEOUT) : 30,
+    // Attach dedicated logger for handling and logging transport execution errors.
+    transportErrorLogger: createBaseLogger(
+      "error",
+      filterLogErrorTransports(baseLogger.transports),
+      botIdentifier,
+      runIdentifier,
+    ),
+  });
   logger.on("error", (error) => {
     if (error instanceof TransportError) {
       // We can detect transport source and failed log info from the error object if it is a TransportError.
