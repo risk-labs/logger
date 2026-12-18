@@ -1,31 +1,13 @@
-// The logger has a four different levels based on the severity of the incident:
-// -> Debug. It can be considered a console log. Used periodically to inform status updates of repetitive state changes
-//    like polling or no events found. Only viewable on GCE logs.
-// -> Info. Used to report informative events, like a  liquidation/dispute/dispute settlement. These events are
-//    noteworthy but don’t require action or acknowledgment from any
-//    team member. Viewable on GCE logs and sends a slack message to appropriate channels.
-// -> Warn. Used to report warning events that might require a response but don't necessarily indicate system failure.
-//    Require Acknowledgment from the person on duty, or escalation occurs until the warning is acknowledged. For
-//    example, warnings would be used to indicate that a bot’s balance has dropped below a given threshold or a
-//    collateralization ratio of a given account moves below a threshold. Viewable on GCE logs, send a slack message to
-//    the appropriate channel and initiates a PagerDuty incident with urgency set ‘low’.
-// -> Error. Used to report system failure or situations that require an immediate response from appropriate team members.
-//    For example, an error level message is generated when a liquidation/dispute/dispute settlement transaction from a
-//    UMA bot reverts, token price deviates significantly from the target price or a bot crashes. Viewable on GCE logs,
-//    send a slack message to the appropriate channel and initiates a PagerDuty incident with urgency setting ‘high’.
-
-// calling debug/info/error logging requires an specificity formatted json object as a param for the logger.
-// All objects must have an `at`, `message` as a minimum to describe where the error was logged from
-// and what has occurred. Any addition key value pairing can be attached, including json objects which
-// will be spread. A transaction should be within an object that contains a `tx` key containing the mined
-// transaction hash. See `liquidator.js` for an example. An example object is shown below:
-
-// Logger.error({
-//   at: "liquidator",
-//   message: "failed to withdraw rewards from liquidation",
-//   address: liquidation.sponsor,
-//   id: liquidation.id
-// });
+// Log levels and where the default transports send them:
+// -> debug: console / GCP only. Routine status, e.g. polling or no events found.
+// -> info: also Slack. Noteworthy events that need no action.
+// -> warn: also Slack. Events that might need a response.
+// -> error: also PagerDuty and incident.io. Failures that need an immediate response.
+//
+// Every log takes an object with at least `at` (where it was logged) and `message` (what happened). Any other fields
+// are attached as-is, and transports like Slack spread nested objects out. For example:
+//
+// Logger.error({ at: "Relayer#fillDeposit", message: "Fill reverted", depositId, error });
 
 import winston from "winston";
 import { TransportError } from "./TransportError";
@@ -64,16 +46,25 @@ function isLoggerFlushed(logger: AugmentedLogger): boolean {
   return logger.transports.filter(isFlushableTransport).every((transport) => transport.isFlushed);
 }
 
+// Resolves when promise settles or after s seconds, whichever comes first, and clears the timer either way.
+async function settleWithin(promise: Promise<unknown>, s: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, s * 1000)));
+  try {
+    await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // This async function can be called by a bot if the log message is generated right before the process terminates.
 // This method will check if all transports attached to AugmentedLogger having isFlushed getter return it as true. If
 // not, it will block until such time that all these transports have been flushed. This still can exit before all
-// transports are flushed if the logger flush timeout is reached.
+// transports are flushed if the logger flush timeout is reached. No poll or timer outlives the call, so the process can
+// exit on its own once it returns.
 export async function waitForLogger(logger: AugmentedLogger): Promise<void> {
-  const waitForFlushed = async (): Promise<void> => {
-    while (!isLoggerFlushed(logger)) await delay(0.5); // While the logger is not flushed, wait for it to be flushed.
-  };
-  // Wait for the logger to be flushed or for the logger flush timeout to be reached.
-  await Promise.race([waitForFlushed(), delay(logger.flushTimeout)]);
+  const deadline = Date.now() + logger.flushTimeout * 1000;
+  while (!isLoggerFlushed(logger) && Date.now() < deadline) await delay(Math.min(0.5, (deadline - Date.now()) / 1000));
 
   // Signal background queue processing to pause, waiting for the current element to be logged. Bounded by the flush
   // timeout too, so a transport that never settles cannot hang shutdown. Skipped when no transport is pausable so that
@@ -87,7 +78,30 @@ export async function waitForLogger(logger: AugmentedLogger): Promise<void> {
       logger.transportErrorLogger.error({ at: "TransportErrorHandler", message: "Error pausing transport", error });
     }
   });
-  await Promise.race([Promise.all(pauses), delay(logger.flushTimeout)]);
+  await settleWithin(Promise.all(pauses), logger.flushTimeout);
+}
+
+const fatalLoggers = new Set<AugmentedLogger>();
+let draining = false;
+
+function onUncaughtException(error: unknown): void {
+  // A throw here, e.g. from a custom inspect, would make Node exit at once with code 7 and skip the drain.
+  try {
+    console.error(error);
+  } catch {
+    console.error("Uncaught exception that could not be printed");
+  }
+  if (draining) return;
+  draining = true;
+  Promise.all([...fatalLoggers].map(waitForLogger)).finally(() => process.exit(1));
+}
+
+// Opt-in, for a process entrypoint. Without it, Node exits immediately on an uncaught exception (including an unhandled
+// rejection) and queued logs are lost. This prints the error, waits for every logger passed here as waitForLogger does,
+// then exits 1. Errors raised during that wait are printed only, so they cannot cut it short.
+export function exitOnUncaughtException(logger: AugmentedLogger): void {
+  if (fatalLoggers.size === 0) process.on("uncaughtException", onUncaughtException);
+  fatalLoggers.add(logger);
 }
 
 export interface AugmentedLogger extends _Logger {
@@ -105,13 +119,11 @@ function createBaseLogger(
     level,
     format: winston.format.combine(
       winston.format(botIdentifyFormatter(botIdentifier, runIdentifier))(),
-      winston.format((logEntry) => logEntry)(),
       winston.format(errorStackTracerFormatter)(),
       winston.format(bigNumberFormatter)(),
       winston.format.json(),
     ),
     transports,
-    exitOnError: !!process.env.EXIT_ON_ERROR,
   });
 }
 
