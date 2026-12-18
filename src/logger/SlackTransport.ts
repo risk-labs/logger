@@ -21,9 +21,11 @@
 //      liquidationResult: logResult});
 //    In this log the liquidation and txnConfig are objects. these are spread as nested bullet points in the slack message.
 //    The amount is a string value. This is shown as a bullet point item.
+import * as ss from "superstruct";
 import Transport from "winston-transport";
 
 import { HttpError, postJson } from "../helpers/postJson";
+import { isDictionary } from "../helpers/typeGuards";
 
 interface MarkdownText {
   type: "mrkdwn";
@@ -141,14 +143,36 @@ function slackFormatter(info: any): SlackFormatterResponse {
   }
 }
 
+const Config = ss.object({
+  defaultWebHookUrl: ss.optional(ss.string()), // Without it, logs with no escalation path are dropped.
+  escalationPathWebhookUrls: ss.optional(ss.record(ss.string(), ss.string())),
+  timeoutMs: ss.optional(ss.number()),
+});
+export type Config = ss.Infer<typeof Config>;
+
+// Turns an unknown (like JSON parsed data) into a config, or throws an error. The transport always treated null as unset
+// and ignored unknown keys, so nulls are dropped and unknown keys are dropped with a warning rather than rejected.
+export function createConfig(config: unknown): Config {
+  const value = withoutNulls(config);
+  const unknownKeys = isDictionary(value) ? Object.keys(value).filter((key) => !(key in Config.schema)) : [];
+  // eslint-disable-next-line no-console
+  if (unknownKeys.length > 0) console.warn(`[SlackTransport] Ignoring unknown config keys: ${unknownKeys.join(", ")}`);
+  return ss.mask(value, Config);
+}
+
+function withoutNulls(value: unknown): unknown {
+  if (!isDictionary(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, entry]) => entry !== null)
+      .map(([key, entry]) => [key, withoutNulls(entry)]),
+  );
+}
+
 type TransportOptions = NonNullable<ConstructorParameters<typeof Transport>[0]>;
 interface Options extends TransportOptions {
   name?: string;
-  transportConfig: {
-    escalationPathWebhookUrls?: { [key: string]: string };
-    defaultWebHookUrl: string;
-    timeoutMs?: number;
-  };
+  transportConfig: Config;
   formatter: (info: any) => SlackFormatterResponse;
   mrkdwn?: boolean;
 }
@@ -160,7 +184,7 @@ const RETRY_BASE_MS = 1000; // first retry wait when Slack sent no Retry-After; 
 class SlackHook extends Transport {
   private name: string;
   private readonly escalationPathWebhookUrls: { [key: string]: string };
-  private readonly defaultWebHookUrl: string;
+  private readonly defaultWebHookUrl?: string;
   private readonly formatter: (info: any) => SlackFormatterResponse;
   private readonly mrkdwn: boolean;
   private readonly timeoutMs: number;
@@ -183,6 +207,7 @@ class SlackHook extends Transport {
     // If the log contains a notification path then use a custom slack webhook service. This lets the transport route to
     // different slack channels depending on the context of the log.
     const webhookUrl = this.escalationPathWebhookUrls[info.notificationPath] ?? this.defaultWebHookUrl;
+    if (webhookUrl === undefined) return callback();
 
     const payload: { blocks?: Block[]; text?: string; mrkdwn?: boolean } = { mrkdwn: this.mrkdwn };
     let bodies: (typeof payload)[] = [];
@@ -337,7 +362,7 @@ function createSectionBlock(text: string): SectionBlock {
   };
 }
 
-export function createSlackTransport(transportConfig: Options["transportConfig"]): SlackHook {
+export function createSlackTransport(transportConfig: Config): SlackHook {
   return new SlackHook({
     level: "info",
     transportConfig,

@@ -6,6 +6,15 @@ import { delay } from "../helpers/delay";
 import { CounterStore, FirestoreCounterStore, evaluateSuppression } from "./IncidentSuppression";
 import { isDictionary } from "../helpers/typeGuards";
 
+function isTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const Destination = ss.object({
   url: ss.pattern(ss.string(), /^https:\/\/api\.incident\.io\/v2\/alert_events\/http\/[A-Za-z0-9_-]+$/),
   token: ss.size(ss.string(), 1, Infinity),
@@ -19,11 +28,15 @@ const Destination = ss.object({
   ),
   urgency: ss.optional(ss.enums(["high", "low", "severity_based"])),
   supportHours: ss.optional(
-    ss.object({
-      timeZone: ss.string(),
-      startHour: ss.min(ss.max(ss.integer(), 23), 0),
-      endHour: ss.min(ss.max(ss.integer(), 24), 1),
-    }),
+    ss.refine(
+      ss.object({
+        timeZone: ss.refine(ss.string(), "timeZone", isTimeZone),
+        startHour: ss.min(ss.max(ss.integer(), 23), 0),
+        endHour: ss.min(ss.max(ss.integer(), 24), 1),
+      }),
+      "startHour < endHour",
+      ({ startHour, endHour }) => startHour < endHour,
+    ),
   ),
 });
 const ConfigSchema = ss.object({
@@ -32,15 +45,7 @@ const ConfigSchema = ss.object({
 });
 export type Config = ss.Infer<typeof ConfigSchema>;
 export function createConfig(value: unknown): Config {
-  const config = ss.create(value, ConfigSchema);
-  for (const destination of [config.destination, ...Object.values(config.customServices ?? {})]) {
-    if (destination.supportHours) {
-      const { timeZone, startHour, endHour } = destination.supportHours;
-      new Intl.DateTimeFormat("en-US", { timeZone }).format(new Date());
-      if (startHour >= endHour) throw new Error("supportHours requires startHour < endHour");
-    }
-  }
-  return config;
+  return ss.create(value, ConfigSchema);
 }
 
 export function pagingUrgency(destination: Config["destination"], level: string, now = new Date()): string {

@@ -33,6 +33,10 @@ Logger.debug({
 (`INCIDENT_IO_CONFIG`) and PagerDuty (`PAGER_DUTY_V2_CONFIG`), and backs the `Logger` export. Inject anything else
 locally, as factories via `transportFactories` or as pre-built instances via `transports`:
 
+Each config is validated when the logger is created, and `null` or `{ "disabled": true }` turns its transport off. An
+invalid config throws, except `INCIDENT_IO_CONFIG`, which logs the error and leaves only incident.io off. Errors name
+the failing field but not its value. Unknown `SLACK_CONFIG` keys are ignored with a warning.
+
 ```js
 const { createNewLogger, defaultTransportFactories } = require("@risk-labs/logger")
 

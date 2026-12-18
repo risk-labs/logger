@@ -119,6 +119,16 @@ export function generateRandomRunId() {
   return randomUUID();
 }
 
+// Seconds waitForLogger waits for transports to flush. Defaults to 30, also when the value is not a non-negative number.
+function parseFlushTimeout(value: string | undefined): number {
+  if (!value?.trim()) return 30;
+  const seconds = parseFloat(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds;
+  // eslint-disable-next-line no-console
+  console.warn("LOGGER_FLUSH_TIMEOUT is not a non-negative number of seconds; using 30");
+  return 30;
+}
+
 export interface LoggerOptions {
   transportFactories?: TransportFactory[]; // Defaults to defaultTransportFactories. Consumers append their own.
   transports?: Transport[]; // Pre-built transports, e.g. a SpyTransport in tests.
@@ -146,7 +156,7 @@ export function createNewLogger(options: LoggerOptions = {}): AugmentedLogger {
   const baseLogger = createBaseLogger("debug", transports, botIdentifier, runIdentifier);
 
   const logger: AugmentedLogger = Object.assign(baseLogger, {
-    flushTimeout: process.env.LOGGER_FLUSH_TIMEOUT ? parseInt(process.env.LOGGER_FLUSH_TIMEOUT) : 30,
+    flushTimeout: parseFlushTimeout(process.env.LOGGER_FLUSH_TIMEOUT),
     // Attach dedicated logger for handling and logging transport execution errors.
     transportErrorLogger: createBaseLogger(
       "error",
