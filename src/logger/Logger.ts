@@ -92,9 +92,13 @@ export async function waitForLogger(logger: AugmentedLogger): Promise<void> {
 
 // Opt-in, for a process entrypoint. Without it, Node exits immediately on an uncaught exception (including an unhandled
 // rejection) and queued logs are lost. This prints the error, waits for the logger as waitForLogger does, then exits 1.
+// Errors raised during that wait are printed only, so they cannot cut it short.
 export function exitOnUncaughtException(logger: AugmentedLogger): void {
-  process.once("uncaughtException", (error) => {
+  let draining = false;
+  process.on("uncaughtException", (error) => {
     console.error(error);
+    if (draining) return;
+    draining = true;
     waitForLogger(logger).finally(() => process.exit(1));
   });
 }

@@ -113,6 +113,10 @@ describe("exitOnUncaughtException", function () {
   for (const [name, fault] of [
     ["an uncaught exception", 'throw new Error("boom")'],
     ["an unhandled rejection", 'Promise.reject(new Error("boom"))'],
+    [
+      "a second rejection during the drain",
+      'Promise.reject(new Error("boom")); setTimeout(() => Promise.reject(new Error("again")), 50)',
+    ],
   ]) {
     it(`flushes the logger and exits 1 on ${name}`, function () {
       const { status, stdout } = spawnSync(process.execPath, ["-e", script(fault)], { cwd: root, encoding: "utf8" });
