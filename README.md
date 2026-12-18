@@ -51,8 +51,8 @@ draining a background queue should stop pulling from it there and resolve once t
 failure goes to the transport-error logger rather than to the caller.
 
 The logger does not handle uncaught exceptions or unhandled rejections; Node exits immediately and queued logs are
-lost. Call `exitOnUncaughtException(logger)` from the entrypoint to run `waitForLogger` first and then exit with code 1.
-The process keeps running while it waits.
+lost. Call `exitOnUncaughtException(logger)` from the entrypoint, once per logger, to run `waitForLogger` on each and
+then exit with code 1. The process keeps running while it waits.
 
 ### Parallel incident.io delivery
 

@@ -81,17 +81,27 @@ export async function waitForLogger(logger: AugmentedLogger): Promise<void> {
   await settleWithin(Promise.all(pauses), logger.flushTimeout);
 }
 
-// Opt-in, for a process entrypoint. Without it, Node exits immediately on an uncaught exception (including an unhandled
-// rejection) and queued logs are lost. This prints the error, waits for the logger as waitForLogger does, then exits 1.
-// Errors raised during that wait are printed only, so they cannot cut it short.
-export function exitOnUncaughtException(logger: AugmentedLogger): void {
-  let draining = false;
-  process.on("uncaughtException", (error) => {
+const fatalLoggers = new Set<AugmentedLogger>();
+let draining = false;
+
+function onUncaughtException(error: unknown): void {
+  // A throw here, e.g. from a custom inspect, would make Node exit at once with code 7 and skip the drain.
+  try {
     console.error(error);
-    if (draining) return;
-    draining = true;
-    waitForLogger(logger).finally(() => process.exit(1));
-  });
+  } catch {
+    console.error("Uncaught exception that could not be printed");
+  }
+  if (draining) return;
+  draining = true;
+  Promise.all([...fatalLoggers].map(waitForLogger)).finally(() => process.exit(1));
+}
+
+// Opt-in, for a process entrypoint. Without it, Node exits immediately on an uncaught exception (including an unhandled
+// rejection) and queued logs are lost. This prints the error, waits for every logger passed here as waitForLogger does,
+// then exits 1. Errors raised during that wait are printed only, so they cannot cut it short.
+export function exitOnUncaughtException(logger: AugmentedLogger): void {
+  if (fatalLoggers.size === 0) process.on("uncaughtException", onUncaughtException);
+  fatalLoggers.add(logger);
 }
 
 export interface AugmentedLogger extends _Logger {

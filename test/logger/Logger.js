@@ -116,8 +116,9 @@ describe("createNewLogger", function () {
 
 describe("exitOnUncaughtException", function () {
   const root = path.join(__dirname, "../..");
-  // The transport delivers 200ms after each log, so "delivered" appears only if the logger is drained before exit.
-  const script = (fault) => `
+  // Each logger's transport delivers its log after the given delay, so "delivered <ms>" appears only if that logger is
+  // drained before exit.
+  const script = (fault, delays = [200]) => `
     const Transport = require("winston-transport");
     const { createNewLogger, exitOnUncaughtException } = require("./dist");
     class Slow extends Transport {
@@ -125,27 +126,34 @@ describe("exitOnUncaughtException", function () {
       get isFlushed() { return this.pending === 0; }
       log(info, callback) {
         this.pending++;
-        setTimeout(() => { console.log("delivered"); this.pending--; }, 200);
+        setTimeout(() => { console.log("delivered " + info.ms); this.pending--; }, info.ms);
         callback();
       }
     }
-    const logger = createNewLogger({ transportFactories: [], transports: [new Slow()] });
-    exitOnUncaughtException(logger);
-    logger.error({ at: "Test", message: "queued" });
+    for (const ms of ${JSON.stringify(delays)}) {
+      const logger = createNewLogger({ transportFactories: [], transports: [new Slow()] });
+      exitOnUncaughtException(logger);
+      logger.error({ at: "Test", message: "queued", ms });
+    }
     setTimeout(() => { ${fault} });`;
 
-  for (const [name, fault] of [
+  for (const [name, fault, delays] of [
     ["an uncaught exception", 'throw new Error("boom")'],
     ["an unhandled rejection", 'Promise.reject(new Error("boom"))'],
     [
       "a second rejection during the drain",
       'Promise.reject(new Error("boom")); setTimeout(() => Promise.reject(new Error("again")), 50)',
     ],
+    ["a thrown value that cannot be inspected", 'throw { [Symbol.for("nodejs.util.inspect.custom")]() { throw 1; } }'],
+    ["an uncaught exception with several loggers", 'throw new Error("boom")', [200, 1200]],
   ]) {
     it(`flushes the logger and exits 1 on ${name}`, function () {
-      const { status, stdout } = spawnSync(process.execPath, ["-e", script(fault)], { cwd: root, encoding: "utf8" });
+      const { status, stdout } = spawnSync(process.execPath, ["-e", script(fault, delays)], {
+        cwd: root,
+        encoding: "utf8",
+      });
       assert.equal(status, 1);
-      assert.include(stdout, "delivered");
+      for (const ms of delays ?? [200]) assert.include(stdout, `delivered ${ms}`);
     });
   }
 });
