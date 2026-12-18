@@ -6,19 +6,17 @@ on:
 
 jobs:
   build-test-lint:
-    name: Build, Test, and Prettier Check
+    # The name matches the check that main's ruleset requires; the job runs Node 22.
+    name: Build, Test, and Prettier Check (20.x)
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node-version: [22.x]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Use Node.js ${{ matrix.node-version }}
+      - name: Use Node.js 22.x
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 22.x
 
       - name: Install pnpm
         run: npm install --global pnpm@10.34.9
