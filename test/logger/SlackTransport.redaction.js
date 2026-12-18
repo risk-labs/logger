@@ -25,6 +25,12 @@ describe("SlackTransport: redaction of long lines", function () {
     assert.isTrue(texts.some((text) => text.includes("-MESSAGE REDACTED DUE TO LENGTH-")));
   });
 
+  it("keeps a line within Slack's text limit even if its JSON is over it", async function () {
+    const payload = '"'.repeat(2900);
+    const texts = await postedTexts({ note: payload });
+    assert.isTrue(texts.some((text) => text.includes(payload)));
+  });
+
   it("does not split a surrogate pair", async function () {
     const texts = await postedTexts({ note: "x" + "🙂".repeat(2000) });
     assert.isTrue(texts.some((text) => text.includes("-MESSAGE REDACTED DUE TO LENGTH-")));

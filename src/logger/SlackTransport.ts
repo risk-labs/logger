@@ -191,7 +191,7 @@ class SlackHook extends Transport {
 
     const payload: { blocks?: Block[]; text?: string; mrkdwn?: boolean } = { mrkdwn: this.mrkdwn };
     let bodies: (typeof payload)[] = [];
-    // Only formatting can throw: the formatter (e.g. on a circular log) and the redaction in processMessageBlocks.
+    // Only the formatter can throw (e.g. on a circular log).
     try {
       payload.blocks = this.formatter(info).blocks || undefined;
       // Split a >3000-char payload into several slack messages; otherwise send it as one.
@@ -278,17 +278,15 @@ function processMessageBlocks(blocks: Block[]): Block[][] {
   // Split any block that's longer than 3000 chars by new line (\n) if possible.
   const splitBlocks = [];
   for (const block of blocks) {
-    // If any of the smaller blocks is still larger than 3000 chars then we must redact the middle of its text. Cut the
-    // text rather than its JSON, which can split an escape sequence.
+    // If any of the smaller blocks still has over 3000 chars of text (Slack's limit is on the text, not the JSON) then
+    // we must redact the middle of its text. Cut the text rather than its JSON, which can split an escape sequence.
     for (let smallerBlock of splitByNewLine(block)) {
-      if (smallerBlock.type === "section" && JSON.stringify(smallerBlock).length > SLACK_MAX_CHAR_LIMIT) {
+      if (smallerBlock.type === "section" && smallerBlock.text.text.length > SLACK_MAX_CHAR_LIMIT) {
         const { text } = smallerBlock.text;
-        if (text.length > 2 * REDACTION_KEEP_CHARS) {
-          // Drop half a surrogate pair left at either cut.
-          const head = text.slice(0, REDACTION_KEEP_CHARS).replace(/[\uD800-\uDBFF]$/, "");
-          const tail = text.slice(-REDACTION_KEEP_CHARS).replace(/^[\uDC00-\uDFFF]/, "");
-          smallerBlock = createSectionBlock(head + "-MESSAGE REDACTED DUE TO LENGTH-" + tail);
-        }
+        // Drop half a surrogate pair left at either cut.
+        const head = text.slice(0, REDACTION_KEEP_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+        const tail = text.slice(-REDACTION_KEEP_CHARS).replace(/^[\uDC00-\uDFFF]/, "");
+        smallerBlock = createSectionBlock(head + "-MESSAGE REDACTED DUE TO LENGTH-" + tail);
       }
       splitBlocks.push(smallerBlock);
     }
