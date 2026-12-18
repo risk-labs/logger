@@ -1,7 +1,17 @@
 const { assert } = require("chai");
 const sinon = require("sinon");
 const Transport = require("winston-transport");
-const { createNewLogger, createConsoleTransport, waitForLogger, SpyTransport, TransportError } = require("../../dist");
+const path = require("path");
+const { spawnSync } = require("child_process");
+const {
+  createNewLogger,
+  createConsoleTransport,
+  delay,
+  platformTransports,
+  waitForLogger,
+  SpyTransport,
+  TransportError,
+} = require("../../dist");
 
 describe("createNewLogger", function () {
   it("builds transports from the injected factories", function () {
@@ -77,5 +87,58 @@ describe("createNewLogger", function () {
     await waitForLogger(logger);
     assert.equal(spy.callCount, 1);
     assert.equal(spy.lastCall.lastArg.message, "Error pausing transport");
+  });
+});
+
+describe("exitOnUncaughtException", function () {
+  const root = path.join(__dirname, "../..");
+  // The transport delivers 200ms after each log, so "delivered" appears only if the logger is drained before exit.
+  const script = (fault) => `
+    const Transport = require("winston-transport");
+    const { createNewLogger, exitOnUncaughtException } = require("./dist");
+    class Slow extends Transport {
+      pending = 0;
+      get isFlushed() { return this.pending === 0; }
+      log(info, callback) {
+        this.pending++;
+        setTimeout(() => { console.log("delivered"); this.pending--; }, 200);
+        callback();
+      }
+    }
+    const logger = createNewLogger({ transportFactories: [], transports: [new Slow()] });
+    exitOnUncaughtException(logger);
+    logger.error({ at: "Test", message: "queued" });
+    setTimeout(() => { ${fault} });`;
+
+  for (const [name, fault] of [
+    ["an uncaught exception", 'throw new Error("boom")'],
+    ["an unhandled rejection", 'Promise.reject(new Error("boom"))'],
+  ]) {
+    it(`flushes the logger and exits 1 on ${name}`, function () {
+      const { status, stdout } = spawnSync(process.execPath, ["-e", script(fault)], { cwd: root, encoding: "utf8" });
+      assert.equal(status, 1);
+      assert.include(stdout, "delivered");
+    });
+  }
+});
+
+describe("GCP transport", function () {
+  it("reports a failed write of the first log without an unhandled rejection", async function () {
+    const [gcp] = platformTransports({ ENVIRONMENT: "production" });
+    // The first non-info log also sends a separate instrumentation entry; fail both writes.
+    const write = sinon.stub(gcp.common.cloudLog, "write").rejects(new Error("unreachable"));
+    const spy = sinon.spy();
+    const sink = Object.assign(new SpyTransport({ level: "error" }, { spy }), { logTransportErrors: true });
+    const unhandled = sinon.spy();
+    process.on("unhandledRejection", unhandled);
+    try {
+      createNewLogger({ transportFactories: [], transports: [gcp, sink] }).error({ at: "Test", message: "first" });
+      await delay(0.05);
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+    assert.equal(write.callCount, 2);
+    assert.isTrue(unhandled.notCalled);
+    assert.equal(spy.lastCall.lastArg.at, "TransportErrorHandler");
   });
 });

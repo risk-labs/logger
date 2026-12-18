@@ -90,6 +90,15 @@ export async function waitForLogger(logger: AugmentedLogger): Promise<void> {
   await Promise.race([Promise.all(pauses), delay(logger.flushTimeout)]);
 }
 
+// Opt-in, for a process entrypoint. Without it, Node exits immediately on an uncaught exception (including an unhandled
+// rejection) and queued logs are lost. This prints the error, waits for the logger as waitForLogger does, then exits 1.
+export function exitOnUncaughtException(logger: AugmentedLogger): void {
+  process.once("uncaughtException", (error) => {
+    console.error(error);
+    waitForLogger(logger).finally(() => process.exit(1));
+  });
+}
+
 export interface AugmentedLogger extends _Logger {
   flushTimeout: number; // Timeout in seconds to wait for logger to flush before closing.
   transportErrorLogger: _Logger; // Dedicated logger for logging transport execution errors.

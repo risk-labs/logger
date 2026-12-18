@@ -50,6 +50,10 @@ transport-error logger and the report would be lost.
 draining a background queue should stop pulling from it there and resolve once the element in flight is logged. A
 failure goes to the transport-error logger rather than to the caller.
 
+The logger does not handle uncaught exceptions or unhandled rejections; Node exits immediately and queued logs are
+lost. Call `exitOnUncaughtException(logger)` from the entrypoint to run `waitForLogger` first and then exit with code 1.
+The process keeps running while it waits.
+
 ### Parallel incident.io delivery
 
 After deploying the matching native HTTP alert source, set `INCIDENT_IO_CONFIG`
