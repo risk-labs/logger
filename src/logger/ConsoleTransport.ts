@@ -5,7 +5,6 @@ const { combine, timestamp, colorize, printf } = format;
 
 export function createConsoleTransport(): winston.transports.ConsoleTransportInstance {
   return new winston.transports.Console({
-    handleExceptions: true,
     format: combine(
       // Adds timestamp.
       colorize(),

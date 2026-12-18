@@ -22,9 +22,11 @@ export type TransportFactory = (env: NodeJS.ProcessEnv) => Transport[];
 const isTest = (): boolean => argv._.indexOf("test") != -1;
 
 // Loaded lazily so consumers logging only to the console do not pay for the GCP client.
+// Without defaultCallback, a failed write of the one-off instrumentation entry rejects unhandled and kills the process.
+// Failures of the log entries themselves still reach the transport's log() callback.
 function createGcpTransport(options?: { redirectToStdout: boolean }): Transport {
   const { LoggingWinston } = require("@google-cloud/logging-winston");
-  return new LoggingWinston(options);
+  return new LoggingWinston({ ...options, defaultCallback: () => {} });
 }
 
 export const platformTransports: TransportFactory = (env) => {
