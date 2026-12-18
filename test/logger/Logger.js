@@ -13,6 +13,9 @@ const {
   TransportError,
 } = require("../../dist");
 
+// Counts timers keeping the process alive. Await something first: mocha starts its test timer once the test returns.
+const activeTimers = () => process.getActiveResourcesInfo().filter((resource) => resource === "Timeout").length;
+
 describe("createNewLogger", function () {
   it("builds transports from the injected factories", function () {
     const spy = sinon.spy();
@@ -56,6 +59,27 @@ describe("createNewLogger", function () {
     const spy = new SpyTransport({}, { spy: sinon.spy() });
     assert.throws(() => createNewLogger({ transportFactories: [spy] }), /pass instances via transports/);
     assert.throws(() => createNewLogger({ transports: [() => [spy]] }), /pass factories via transportFactories/);
+  });
+
+  it("waitForLogger leaves no timer running once the logger is flushed", async function () {
+    const logger = createNewLogger({
+      transportFactories: [],
+      transports: [new SpyTransport({}, { spy: sinon.spy() })],
+    });
+    await Promise.resolve();
+    const timers = activeTimers();
+    await waitForLogger(logger);
+    assert.equal(activeTimers(), timers);
+  });
+
+  it("waitForLogger stops polling at the flush timeout", async function () {
+    const stuck = Object.assign(new SpyTransport({}, { spy: sinon.spy() }), { isFlushed: false });
+    const logger = createNewLogger({ transportFactories: [], transports: [stuck] });
+    logger.flushTimeout = 0.05;
+    await Promise.resolve();
+    const timers = activeTimers();
+    await waitForLogger(logger);
+    assert.equal(activeTimers(), timers);
   });
 
   it("waitForLogger pauses transports that expose pauseProcessing", async function () {
