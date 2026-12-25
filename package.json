@@ -1,6 +1,6 @@
 {
   "name": "@risk-labs/logger",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Logger library",
   "engines": {
     "node": ">=22"

@@ -5,6 +5,7 @@ import * as ss from "superstruct";
 
 import { removeAnchorTextFromLinks } from "./Formatters";
 import { TransportError } from "./TransportError";
+import { deduplicationKey } from "../helpers/deduplicationKey";
 
 type TransportOptions = ConstructorParameters<typeof Transport>[0];
 export type Severity = "critical" | "error" | "warning" | "info";
@@ -59,6 +60,10 @@ export class PagerDutyV2Transport extends Transport {
         data: {
           routing_key,
           event_action: "trigger" as Action,
+          // Repeats of a key join its open incident. Without a key, PagerDuty opens one for each event.
+          ...(typeof info.incidentDeduplicationKey === "string"
+            ? { dedup_key: deduplicationKey(info, info.incidentDeduplicationKey) }
+            : {}),
           payload: {
             summary: `${info.level}: ${info.at} ⭢ ${info.message}`,
             severity: PagerDutyV2Transport.convertLevelToSeverity(info.level),

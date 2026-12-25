@@ -67,7 +67,8 @@ disables only incident.io. Do not store source credentials in Git.
 
 Each existing trigger-only log occurrence remains a separate alert unless the
 producer supplies `incidentDeduplicationKey`. That key is scoped by bot identifier
-and notification path; all delivery retries reuse it. The transport tracks pending
+and notification path; all delivery retries reuse it. PagerDuty receives the same
+key, so repeats join its open incident. The transport tracks pending
 requests for `waitForLogger`, retries transient failures within a bounded budget,
 and sanitizes delivery errors. Logger silence does not resolve alerts; existing
 producer recovery semantics must be implemented separately before final cutover.

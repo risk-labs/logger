@@ -1,7 +1,8 @@
 import Transport from "winston-transport";
-import { createHash, randomUUID } from "crypto";
+import { randomUUID } from "crypto";
 import * as ss from "superstruct";
 import { TransportError } from "./TransportError";
+import { deduplicationKey } from "../helpers/deduplicationKey";
 import { delay } from "../helpers/delay";
 import { CounterStore, FirestoreCounterStore, evaluateSuppression } from "./IncidentSuppression";
 import { isDictionary } from "../helpers/typeGuards";
@@ -98,14 +99,11 @@ export class IncidentIOTransport extends Transport {
       // is separate unless its producer supplies a stable key. Retries of this
       // send always reuse the same key. Never infer recovery from quiet logs.
       const rawKey = typeof info.incidentDeduplicationKey === "string" ? info.incidentDeduplicationKey : occurrenceId;
-      const deduplicationKey = createHash("sha256")
-        .update(JSON.stringify([info["bot-identifier"] ?? "", info.notificationPath ?? "", rawKey]))
-        .digest("hex");
       const payload = {
         title: title.slice(0, 1024),
         description: typeof info.mrkdwn === "string" ? info.mrkdwn : title,
         status: "firing",
-        deduplication_key: deduplicationKey,
+        deduplication_key: deduplicationKey(info, rawKey),
         metadata: {
           ...info,
           paging_urgency: pagingUrgency(destination, info.level),
